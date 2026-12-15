@@ -4,6 +4,13 @@ We forked PDF.js so that we could apply a few customizations to their viewer. We
 ## Maintaining our fork
 The `master` branch in our fork should be identical to `master` on the upstream mozilla repo. Because of this it should always be safe to sync `master` with the upstream and push that to our repo without doing any special testing.
 
+### Updating to a new Mozilla release (Claude skill)
+A Claude Code skill guides the full update: choose a release, merge, check the
+customizations, test, and release. In Claude Code, say for example:
+"I'm working on QX-XXXXX. It is the pdf.js update. Get started."
+The skill is in [`.claude/skills/pdfjs-upstream-update/`](.claude/skills/pdfjs-upstream-update/SKILL.md).
+The manual steps below are the same steps in short form.
+
 ### Synchronizing with upstream mozilla:pdf.js
 Since master is an untouched copy of Mozilla's master we can synchronize our fork as often as we'd like with no impacts to our MC functionality.
 
@@ -51,81 +58,22 @@ New feature work can be done as normal on a feature branch based off `mc-master`
 Use a **squash merge PR for new feature work** so that all your development commits don't bloat the history of `mc-master`.
 
 ### Changes We Have Made From Mainline
+The full list of MC customizations is in the registry:
+[`.claude/skills/pdfjs-upstream-update/customizations.md`](.claude/skills/pdfjs-upstream-update/customizations.md).
+Each entry has the files, the reason, a sentinel check and a test.
+Keep the registry current. Add an entry in the same PR as each new customization.
 
-#### Build & Development
-* These README updates
-* The additional gulp tasks detailed below
-* Changed ESLint sourceType to "module" for Chrome extension to support ES6 imports (eslint.config.mjs)
-* Set `fail_ci_if_error: false` for the Codecov upload steps so CI doesn't fail on tokenless coverage uploads. Codecov was introduced upstream in v6; we don't use it and the fork has no `CODECOV_TOKEN`. (.github/workflows/ci.yml, coverage_browser_tests.yml, font_tests.yml, integration_tests.yml, unit_tests.yml)
-* Exempted our MC-added `web/mc_options.js` from the `lint-licenses` header check by adding it to the `NON_STANDARD_HEADER_FILES` set. The check hard-codes a `Copyright <year> Mozilla Foundation` regex, which `mc_options.js` can't satisfy; exempting it skips only the header check for that one file (no build/bundle or other-lint impact). (gulpfile.mjs)
+To check that all customizations are still in place, run this from the repo root:
 
-#### Search & Text
-* **NFKC normalization for all browsers**: Enabled Unicode NFKC normalization (including Kangxi radicals U+2F00-U+2FD5) for all browsers, not just Firefox. This fixes search issues with Japanese text where PDFTron generates Kangxi radicals (e.g., ⼿ U+2F3F) instead of standard CJK characters (e.g., 手 U+624B). Mozilla made this Firefox-only in v5.4.449 (commit eee20cf13) due to ICU 78 updates, but Kangxi radicals have stable normalization across all browsers. (web/pdf_find_utils.js)
+    $ node .claude/skills/pdfjs-upstream-update/scripts/verify-customizations.mjs
 
-#### Security
-* Added DOMPurify sanitization for URL handling in Chrome extension to prevent XSS attacks (extensions/chromium/contentscript.js, package.json)
-* Fixed biased random number generation in Chrome extension using rejection sampling to avoid modulo bias (web/chromecom.js) - GitHub CodeQL alert #539
-
-#### Bug Fixes
-* Temporary fix for file loading until https://github.com/mozilla/pdf.js/issues/20137 is resolved (web/app.js) (issue was closed but we're still experiencing the double encoding issues)
-
-#### Feature Restrictions
-* We don't allow download (web/app.js)
-* We don't allow save (web/app.js)
-* We don't allow annotating/inking the pdf (web/viewer.html) (currently just hiding the button, we may want to find a more pdf.js way to disable editing)
-* We don't allow page management actions (copy/cut/delete/save pages) - hidden via viewsManagerStatus element (web/viewer.html)
-
-#### Styling & UI Customizations
-* **Theme & Colors**:
-  - Force light mode globally (`color-scheme: only light`) to avoid dark mode conflicts
-  - MC color variables: white toolbar, dark blue viewer (#243340), dark sidebar (#202c37)
-  - All colors centralized in `:root` CSS custom properties for easy maintenance (web/viewer.css)
-* **Views Manager (formerly sidebar)**:
-  - Dark theme with floating modal appearance (semi-transparent background with rounded corners)
-  - Light text on dark background with custom colors for thumbnails and outline tree items
-  - Applied via mcSidebar class (web/viewer.html, web/viewer.css)
-* **Box-sizing fixes**:
-  - Fixed #viewsManagerContent and #thumbnailsView to prevent horizontal scrollbar
-  - Removed problematic global `* { box-sizing: initial !important; }` rule
-* Custom toolbar styling via mcToolbar class - white background (web/viewer.html, web/viewer.css)
-* Custom viewer background via mcViewer class - dark blue (web/viewer.html, web/viewer.css)
-* Use plain HTML checkboxes in findbar instead of Mozilla's custom toggle buttons (web/viewer.html)
-* Added presentation mode button to main toolbar for easy access (web/viewer.html, web/viewer.js)
-* Removed page scroll mode from toolbar (web/viewer.html)
-* Include Global-complete styles (web/viewer.html)
-
-#### Configuration Changes
-* We change the print resolution (web/app_options.js)
-* Configurably can allow printing (web/pdf_print_service.js, app.js)
-* Turned off rendering of form field values via HTML canvas due to issues with it rendering correctly with hardware acceleration on in Chromium browsers (the default) (core/annotation.js)
-* Changed AnnotationMode to "ENABLE" which disables interactive form fields. This setting may be dependent on the form field rendering change above. (web/app_options.js)
-
-
-### Important: Cross-File Dependencies When Merging (does this section belong in AGENTS.md?)
-
-When merging Mozilla updates, be aware of these critical cross-file dependencies:
-
-#### HTML ↔ JavaScript Configuration
-- `web/viewer.html` button IDs must match `web/viewer.js` configuration
-- Example: If viewer.html has `id="presentationMode"`, viewer.js must have `getElementById("presentationMode")`
-- **Files to check together**: `web/viewer.html` + `web/viewer.js`
-
-#### CSS ↔ HTML Classes
-- Custom CSS classes (mcToolbar, mcViewer, mcSidebar, mcThumbnail) must be applied in HTML
-- **Files to check together**: `web/viewer.css` + `web/viewer.html` + `web/pdf_thumbnail_view.js`
-
-#### Business Logic ↔ UI
-- MCOptions usage must match UI elements
-- Print permission checks must align with print button visibility
-- **Files to check together**: `web/app.js` + `web/viewer.html`
-
-#### After Merge Validation Checklist
-1. Run `gulp generic` to ensure it builds without errors
-2. Open the viewer in a browser and check browser console for errors
-3. Verify all toolbar buttons load without null reference errors
-4. Test that hidden buttons (print, download, annotations) remain hidden
-5. Test that custom classes (mcToolbar, etc.) are applied and styled correctly
-
+### After a merge: validation checklist
+1. Run the sentinel check above. All sentinels must pass.
+2. Run `gulp generic` to make sure it builds without errors.
+3. Open the viewer in a browser and check the browser console for errors.
+4. Make sure the hidden buttons (print, download, annotations) stay hidden.
+5. Make sure the MC classes (mcToolbar and others) are applied and styled.
+6. Run the test plan and the WebDriver tests (see the skill for the list).
 
 ### Building during development
 To build for use in MasterControl during developmental testing you can either run
@@ -157,7 +105,7 @@ gulp unittest --headless     # Headless mode (faster)
 
 
 ### Deploying an artifact to Artifactory
-Please make sure you don't have any uncommitted changes as they'd be zipped and deployed in the artifact too. Create the following environment variables with your artifactory credentials. The password could use your artifactory API key.  `artifactory_username` and `artifactory_password`. The following commands will first call `mc-build`.
+Please make sure you don't have any uncommitted changes as they'd be zipped and deployed in the artifact too. Create the following environment variables with your artifactory credentials. The password could use your artifactory API key.  `mc_artifactory_user` and `mc_artifactory_api_key` (the names that `gulpfile.mjs` reads). The following commands will first call `mc-build`.
 
 #### Deploying a snapshot
 There is an issue with snapshots being deployed to artifactory using  `$ gulp mc-deploy-snapshot`.
