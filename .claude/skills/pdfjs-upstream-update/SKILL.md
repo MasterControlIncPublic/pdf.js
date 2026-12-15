@@ -145,8 +145,10 @@ Read `webdriver-contract.md` first. The FRS documents are optional.
      The master page is "Test Plan: PDF Viewer Component" (page ID 969671714).
    - Create a copy under the same parent (ask if the parent changed). Use this
      story's key and the Mozilla version in the title. Clear the Result column.
-   - Add a row for each registry entry that has no test case (see the
-     "Gaps" list in `customizations.md`).
+   - Add a row for each registry entry whose `Test:` line has no test plan case
+     (TC-xx) and no WebDriver test.
+   - The Kangxi file `kangxi-search-test.pdf` is attached to the master page.
+     Attach it to the new page too, or link to the master page attachment.
    - Walk through the cases with the user. Record PASS or FAIL for each case.
    Do not change the master page without the user's request.
 4. **WebDriver tests.** List the tests from `webdriver-contract.md` (smoke subset

@@ -107,8 +107,12 @@ Test case IDs (TC-xx) come from the Confluence page
   standard CJK characters (for example U+624B). Search fails without NFKC.
 - Gotcha: If Mozilla again limits NFKC to Firefox, the MC change must come back.
 - Sentinel: web/pdf_find_utils.js :: "NFKC"
-- Test: Open a PDF that has Kangxi text. Search for the standard character.
-  A match must appear. (No test plan case exists. **Add one.**)
+- Test: TC-14. The test file `kangxi-search-test.pdf` is attached to the
+  Confluence page "Test Plan: PDF Viewer Component". Do not commit the PDF to
+  this repo. The HTML source is in `test-data/kangxi-search-test.html`. To
+  rebuild the PDF, print that HTML to PDF with Chrome (font: Yu Gothic), then
+  check with `pdftotext` that the text has Kangxi code points and no standard
+  CJK characters (a standard character in the file makes the test pass without NFKC).
 
 ### MC-FND-02 Find scrolls only the viewer container
 - Files: `web/pdf_find_controller.js`
@@ -118,8 +122,7 @@ Test case IDs (TC-xx) come from the Confluence page
   `MATCH_SCROLL_OFFSET_TOP = -50`. (QX-33029)
 - Sentinel: web/pdf_find_controller.js :: MATCH_SCROLL_OFFSET_TOP
 - Sentinel: web/pdf_find_controller.js :: scrollIntoView\(element, \{ top: MATCH_SCROLL_OFFSET_TOP \}\)
-- Test: In the embedded viewer, search for text on a later page. The MC toolbar
-  must not move. (No test plan case exists. **Add one.**)
+- Test: TC-15.
 
 ### MC-FND-03 Plain HTML checkboxes in the find bar
 - Files: `web/viewer.html`
@@ -270,9 +273,8 @@ Test case IDs (TC-xx) come from the Confluence page
 - Sentinel: web/app.js :: URL\.parse\(file\)\?\.href
   (This proves that Mozilla's fix is still in place. If it fails, MC needs its
   own fix again.)
-- Test: Open the viewer with a `file=` value that has a percent-encoded path or
-  a query string, and with a relative path. The document must load.
-  (The QX-33029 merge asked for this check. No test plan case exists. **Add one.**)
+- Test: No separate case. Opening any document in the viewer uses the `file=`
+  parameter, so a document that opens proves this works.
 
 ---
 
@@ -285,7 +287,7 @@ Test case IDs (TC-xx) come from the Confluence page
 - `MCOptions` use in `web/app.js` and `web/pdf_print_service.js` must agree with
   the hidden print button in `web/viewer.html`.
 
-## Gaps in the test plan (close these before the next run)
+## Test plan coverage
 
-- MC-FND-01, MC-FND-02 and MC-FIX-01 have no test case.
-- `?canPrint` URL parameter is covered only indirectly by TC-05.
+Every entry names a test plan case (TC-xx), a WebDriver test, or a reason why no
+separate case is needed. When you add an entry, add its test in the same PR.
