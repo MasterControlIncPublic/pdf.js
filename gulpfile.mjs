@@ -334,7 +334,10 @@ function createWebpackConfig(
   const bundleDefines = {
     ...defines,
     BUNDLE_VERSION: versionInfo.version,
-    BUNDLE_BUILD: versionInfo.commit,
+    // MC: add the Mozilla base to the build label that the viewer logs.
+    BUNDLE_BUILD: versionInfo.mozillaBase
+      ? `${versionInfo.commit}, Mozilla ${versionInfo.mozillaBase}`
+      : versionInfo.commit,
     TESTING: defines.TESTING ?? process.env.TESTING === "true",
     COVERAGE:
       defines.COVERAGE ??
@@ -3229,6 +3232,8 @@ gulp.task(
       .src(BUILD_DIR + "generic/**", { encoding: false })
       .pipe(gulp.dest(MC_DIR))
       .on("end", function () {
+        // MC: ship version.json (version, commit, mozillaBase) in the artifact.
+        fs.copyFileSync(BUILD_DIR + "version.json", MC_DIR + "version.json");
         gulp
           .src(MC_DIR + "**", { base: BUILD_DIR, encoding: false })
           .pipe(zip(targetName))

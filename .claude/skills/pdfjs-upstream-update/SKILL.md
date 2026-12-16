@@ -141,11 +141,14 @@ Read `webdriver-contract.md` first. The FRS documents are optional.
    `MC_MASTER_SITE`. If it is not set, ask the user for the path (it is
    different for each person, for example `C:\mc\sites\40000`). Then ask if
    you may set `MC_MASTER_SITE` as a user environment variable for next time.
-2. Ask if you may install the new build into the site. The target is
+2. **Baseline console.** Before you install, ask the user to open a document in
+   the viewer in the site (the old version) with the browser console open, and
+   to save the console messages. This is the baseline for step 5.
+3. Ask if you may install the new build into the site. The target is
    `<site>/services/StaticContent/js/PDFjs/`. It must contain the `build` and
    `web` folders. Unzip the `mc-build` zip there. Do not delete other site files.
    Do not use `git reset --hard` in the site folder.
-3. **Test plan page.** Ask the user if you should create the test plan. If yes:
+4. **Test plan page.** Ask the user if you should create the test plan. If yes:
    - Find the most recent page whose title matches
      `<JIRA> - <year> Q<n> PDF.js update - Test Plan`.
      Last known: "QX-33029 - 2026 Q4 PDF.js update - Test Plan" (page ID 3152117798,
@@ -159,7 +162,19 @@ Read `webdriver-contract.md` first. The FRS documents are optional.
      Attach it to the new page too, or link to the master page attachment.
    - Walk through the cases with the user. Record PASS or FAIL for each case.
    Do not change the master page without the user's request.
-4. **WebDriver tests.** List the tests from `webdriver-contract.md` (smoke subset
+5. **Console check (test plan case TC-16).** After the install, open the same
+   document in the viewer inside MC (the full viewer and the inline viewer) with
+   the browser console open.
+   - Check the build line: `(PDF.js: <version> [<commit>, Mozilla <tag>])`. It
+     must show the new build.
+   - Compare all errors and warnings with the baseline from step 2.
+   - Decide about each **new** message with the user: fix an MC customization,
+     update the registry or a page object, or accept it as a harmless upstream
+     message. Past new errors pointed to changes that MC had to make, so do not
+     skip this check.
+   - Known existing message: the CSP inline-handler error (see MC-RST-06 in the
+     registry).
+6. **WebDriver tests.** List the tests from `webdriver-contract.md` (smoke subset
    plus any extra tests that touch changed features). Offer these choices:
    - (a) Run the smoke subset locally with `webdriver_gizmo`.
    - (b) Show the commands, and the user runs them against their site.
@@ -169,7 +184,7 @@ Read `webdriver-contract.md` first. The FRS documents are optional.
      `#REQUIRES PUBLISHING, PDF PUBLISHING, COPIES, REQUIRES ACROBAT#`.
      Remind the user to remove the test list after the run.
    The user can choose more than one.
-5. Record the results (test plan page, WebDriver results). If a test fails,
+7. Record the results (test plan page, WebDriver results). If a test fails,
    decide: viewer defect, page object change, or red flag (see the rules).
 
 ## Phase 8 - Retro (before the final PR)
@@ -239,7 +254,7 @@ usually has local changes that are not yours (for example `cacerts`).
    what is left to do. A pin to a missing artifact breaks the site build.
 5. Edit only the `mcPDFjs` line in `gradle/dependencies.gradle`
    (`jsBundles(group: 'com.mastercontrol', name: 'mcPDFjs', version: '<v>', ext: 'zip')`).
-   Use the artifact version from the build, for example `6.5.573-SNAPSHOT` for a
+   Use the artifact version from the build, for example `6.5.<n>-SNAPSHOT` for a
    test build, or the release version after the release.
 6. Commit only that file. Message: `<JIRA> update pdf.js with v<tag>`.
    Ask before `git push -u origin <name>`.

@@ -40,12 +40,21 @@ Test case IDs (TC-xx) come from the Confluence page
 - Detail (tags): `mc-tag` creates the annotated tag `v<version>-mc` for the build
   and refuses on wrong branch, dirty tree, stale build, or an existing tag.
   `--push` pushes it. `mc-build` prints a reminder. `getMozillaBaseTag()` writes
-  `mozillaBase` into `build/version.json` and the tag message has it too.
+  `mozillaBase` into `build/version.json`, and the tag message has it too.
+- Detail (version in the artifact): `mc-build` copies `version.json` (version,
+  commit, `mozillaBase`) into the zip as `PDFjs/version.json`. The build label
+  that the viewer logs is `<commit>, Mozilla <tag>`. The console line is:
+  `PDF <id> [...] (PDF.js: 6.3.415 [ca483c74c, Mozilla v6.3.289])`.
+  Use it to check which build a site loads.
 - Sentinel: package.json :: gulp-artifactory-upload
 - Sentinel: gulpfile.mjs :: gulp\.task\("mc-tag"
 - Sentinel: gulpfile.mjs :: mozillaBase: getMozillaBaseTag\(\)
+- Sentinel: gulpfile.mjs :: Mozilla \$\{versionInfo\.mozillaBase\}
+- Sentinel: gulpfile.mjs :: copyFileSync\(BUILD_DIR \+ "version\.json"
 - Test: Run `npx gulp mc-build`. A file `build/mcPDFjs-<version>.zip` must exist,
-  and `build/version.json` must have `mozillaBase`. On `mc-master`, `npx gulp mc-tag`
+  and `build/version.json` must have `mozillaBase`. The zip must contain
+  `PDFjs/version.json`. Open a document in the viewer: the console line must show
+  `Mozilla v<tag>`. On `mc-master`, `npx gulp mc-tag`
   must create `v<version>-mc` and its message must show the Mozilla base.
 
 ### MC-BLD-02 `lint-licenses` exemption for `web/mc_options.js`
@@ -200,7 +209,7 @@ Test case IDs (TC-xx) come from the Confluence page
 - Files: `web/viewer.html`
 - Sentinel: web/viewer.html :: oncontextmenu="return false;"
 - Sentinel: web/viewer.html :: id="mainContainer" class="disablePrint"
-- **Known issue (checked 2026-12 on build 6.3.418 and a trial 6.5.572 build):**
+- **Known issue (checked 2026-12 on the 6.3 build and again on a trial merge of v6.5.438):**
   the context menu is NOT blocked. The generic build has a Content-Security-Policy
   meta tag (`script-src 'self'`). It blocks the inline `oncontextmenu` handler
   ("Executing inline event handler violates ... Content Security Policy" in the

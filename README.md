@@ -135,7 +135,7 @@ Our tag pattern is `v<version>-mc`, for example `v6.3.415-mc`. The version is th
 
 The Mozilla release that the build is based on is not in the tag name. It is in these places:
 - The tag message. Show it with `git tag -n9 v6.3.415-mc`.
-- `version.json` in the artifact (the `mozillaBase` field).
+- `PDFjs/version.json` in the artifact (the `mozillaBase` field), and the browser console line when a document opens, for example `(PDF.js: 6.3.415 [ca483c74c, Mozilla v6.3.289])`.
 - The Jira story (a comment with the artifact version, the tag, and the Mozilla base) and the title of the merge PR.
 
 TODO: When `mc-deploy-release` works again, run `mc-tag` at the end of that task.
