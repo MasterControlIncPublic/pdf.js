@@ -228,19 +228,28 @@ usually has local changes that are not yours (for example `cacerts`).
 3. Fetch, then create the branch from `origin/master`:
    `git fetch origin` and `git switch -c <name> origin/master`. If the site is
    on another branch with work in progress, ask first.
-4. Edit only the `mcPDFjs` line in `gradle/dependencies.gradle`
+4. **Confirm the artifact is uploaded. Do not edit or commit before the user
+   says yes.** The deploy tasks are broken now (QX-18361), so the user uploads
+   the zip by hand with the generic-artifactory-zip-uploader. Ask this question:
+   "Did you upload `mcPDFjs-<version>.zip` to Artifactory?" Say which version
+   the pin will use. The location is
+   `libs-snapshot-local/com/mastercontrol/mcPDFjs/<version>-SNAPSHOT/` for a
+   snapshot, or `libs-release-local/com/mastercontrol/mcPDFjs/<version>/` for a
+   release. If the answer is no or unsure, stop this phase and tell the user
+   what is left to do. A pin to a missing artifact breaks the site build.
+5. Edit only the `mcPDFjs` line in `gradle/dependencies.gradle`
    (`jsBundles(group: 'com.mastercontrol', name: 'mcPDFjs', version: '<v>', ext: 'zip')`).
    Use the artifact version from the build, for example `6.5.573-SNAPSHOT` for a
    test build, or the release version after the release.
-5. Commit only that file. Message: `<JIRA> update pdf.js with v<tag>`.
+6. Commit only that file. Message: `<JIRA> update pdf.js with v<tag>`.
    Ask before `git push -u origin <name>`.
-6. Ask before you open the PR (base `master`, in the repository of the site's
+7. Ask before you open the PR (base `master`, in the repository of the site's
    `origin`). Title: `<JIRA> update pdf.js with v<tag>`. For a provisional
    pull request run (PPR), add `Test Only` and the tags from phase 7 option (c)
    to the title. Keep the body short: what changed, the artifact version, and
    links to the pdf.js PR and the test plan page.
-7. **Never add the `trigger pipeline` label.** The user adds it to say that the
+8. **Never add the `trigger pipeline` label.** The user adds it to say that the
    PR is ready to merge, and the pipeline then merges the PR. A red `pr-head`
    check before that label is normal. Do not report it as a defect.
-8. If you used a SNAPSHOT version, remind the user to change the pin to the
+9. If you used a SNAPSHOT version, remind the user to change the pin to the
    release version after the pdf.js release.
