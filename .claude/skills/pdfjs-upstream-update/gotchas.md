@@ -23,6 +23,17 @@ Write in Simplified Technical English (short sentences, active voice).
   name is `v<artifact version>-mc`. The Mozilla base is in the tag message and in
   `version.json` (`mozillaBase`), not in the name.
 
+- **README always conflicts.** The MC section sits at the top of `README.md`,
+  above Mozilla's header. Every merge conflicts there. Keep the MC section and
+  Mozilla's README below it. (A dry run against v6.5.438 showed 1 hunk.)
+- **Mozilla removes dependencies.** v6.5.438 removed `gulp-cli` from
+  `package.json`. The MC line `gulp-artifactory-upload` sits next to it and
+  conflicts. Keep `gulp-artifactory-upload`, accept Mozilla's removals, and
+  regenerate `package-lock.json` (do not hand-merge its 17 hunks).
+- **Both sides add to the end of `web/viewer.css`.** The MC block and Mozilla's
+  new blocks conflict. Keep both. Check that new upstream CSS variables
+  (for example `--toggled-btn-text-color`) are not hidden by an MC override.
+
 ## Build and CI
 
 - **`package-lock.json` drift.** Keep the lock file equal to the upstream lock
