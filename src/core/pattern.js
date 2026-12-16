@@ -57,16 +57,27 @@ function getColorConversionBatchSize(count, numComps) {
   );
 }
 
-class Pattern {
-  // eslint-disable-next-line no-unused-private-class-members
-  static #hasGPU = false;
+// Input count follows the shading type; output count matches the color space
+// (ISO 32000-1:2008, 8.7.4.5).
+function parseShadingFunction(
+  fnObj,
+  pdfFunctionFactory,
+  numInputs,
+  numOutputs
+) {
+  const fn = pdfFunctionFactory.create(fnObj, /* parseArray = */ true);
+  if (fn.numInputs !== numInputs || fn.numOutputs !== numOutputs) {
+    throw new FormatError(
+      `Invalid shading function: expected ${numInputs}-in ${numOutputs}-out, ` +
+        `got ${fn.numInputs}-in ${fn.numOutputs}-out.`
+    );
+  }
+  return fn;
+}
 
+class Pattern {
   constructor() {
     unreachable("Cannot initialize Pattern.");
-  }
-
-  static setOptions({ hasGPU }) {
-    this.#hasGPU = hasGPU;
   }
 
   static parseShading(
@@ -178,25 +189,16 @@ class RadialAxialShading extends BaseShading {
     });
     this.bbox = lookupNormalRect(dict.getArray("BBox"), null);
 
-    let t0 = 0.0,
-      t1 = 1.0;
     const domainArr = dict.getArray("Domain");
-    if (isNumberArray(domainArr, 2)) {
-      [t0, t1] = domainArr;
-    }
+    const [t0, t1] = isNumberArray(domainArr, 2) ? domainArr : [0.0, 1.0];
 
-    let extendStart = false,
-      extendEnd = false;
     const extendArr = dict.getArray("Extend");
-    if (isBooleanArray(extendArr, 2)) {
-      [extendStart, extendEnd] = extendArr;
-    }
-
-    this.extendStart = extendStart;
-    this.extendEnd = extendEnd;
+    const [extendStart, extendEnd] = isBooleanArray(extendArr, 2)
+      ? extendArr
+      : [false, false];
 
     const fnObj = dict.getRaw("Function");
-    const fn = pdfFunctionFactory.create(fnObj, /* parseArray = */ true);
+    const fn = parseShadingFunction(fnObj, pdfFunctionFactory, 1, cs.numComps);
 
     // Use lcm(1,2,3,4,5,6,7,8,10) = 840 (including 9 increases this to 2520)
     // to catch evenly spaced stops. oeis.org/A003418
@@ -321,8 +323,6 @@ class RadialAxialShading extends BaseShading {
       colorStops.at(-1)[0] -= BaseShading.SMALL_NUMBER;
       colorStops.push([1, background]);
     }
-
-    this.colorStops = colorStops;
   }
 
   getIR() {
@@ -350,30 +350,19 @@ class RadialAxialShading extends BaseShading {
 
 // Helpers for MeshShading, which builds its mesh from a stream.
 function meshUpdateBounds(self) {
-  let minX = self.coords[0][0],
-    minY = self.coords[0][1],
-    maxX = minX,
-    maxY = minY;
-  for (let i = 1, ii = self.coords.length; i < ii; i++) {
-    const x = self.coords[i][0],
-      y = self.coords[i][1];
-    minX = minX > x ? x : minX;
-    minY = minY > y ? y : minY;
-    maxX = maxX < x ? x : maxX;
-    maxY = maxY < y ? y : maxY;
+  const coords = self.coords,
+    bounds = BBOX_INIT.slice();
+  for (let i = 0, ii = coords.length; i < ii; i++) {
+    Util.pointBoundingBox(coords[i][0], coords[i][1], bounds);
   }
-  self.bounds = [minX, minY, maxX, maxY];
+  self.bounds = bounds;
 }
 
 function meshPackData(self) {
-  let i, j, ii;
-
   const coords = self.coords;
   const coordsPacked = new Float32Array(coords.length * 2);
-  for (i = 0, j = 0, ii = coords.length; i < ii; i++) {
-    const xy = coords[i];
-    coordsPacked[j++] = xy[0];
-    coordsPacked[j++] = xy[1];
+  for (let i = 0, ii = coords.length; i < ii; i++) {
+    coordsPacked.set(coords[i], i * 2);
   }
   self.coords = coordsPacked;
 
@@ -381,12 +370,8 @@ function meshPackData(self) {
   // the WebGPU vertex shader read colors as array<u32> without repacking.
   const colors = self.colors;
   const colorsPacked = new Uint8Array(colors.length * 4);
-  for (i = 0, j = 0, ii = colors.length; i < ii; i++) {
-    const c = colors[i];
-    colorsPacked[j++] = c[0];
-    colorsPacked[j++] = c[1];
-    colorsPacked[j++] = c[2];
-    j++; // alpha — unused, stays 0
+  for (let i = 0, ii = colors.length; i < ii; i++) {
+    colorsPacked.set(colors[i], i * 4); // alpha is skipped, stays 0.
   }
   self.colors = colorsPacked;
 
@@ -488,7 +473,7 @@ class FunctionBasedShading extends BaseShading {
     if (!fnObj) {
       throw new FormatError("FunctionBasedShading: missing /Function");
     }
-    const fn = pdfFunctionFactory.create(fnObj, /* parseArray = */ true);
+    const fn = parseShadingFunction(fnObj, pdfFunctionFactory, 2, cs.numComps);
 
     // Domain [x0, x1, y0, y1]; defaults to [0, 1, 0, 1].
     const [x0, x1, y0, y1] = lookupRect(dict.getArray("Domain"), [0, 1, 0, 1]);
@@ -767,7 +752,7 @@ class MeshShading extends BaseShading {
 
     const fnObj = dict.getRaw("Function");
     const fn = fnObj
-      ? pdfFunctionFactory.create(fnObj, /* parseArray = */ true)
+      ? parseShadingFunction(fnObj, pdfFunctionFactory, 1, cs.numComps)
       : null;
 
     this.coords = [];

@@ -88,7 +88,7 @@ function isValidAnnotationEditorMode(mode) {
 }
 
 /**
- * @typedef {Object} PDFViewerOptions
+ * @typedef {object} PDFViewerOptions
  * @property {HTMLDivElement} container - The container for the viewer element.
  * @property {HTMLDivElement} [viewer] - The viewer element.
  * @property {EventBus} eventBus - The application event bus.
@@ -146,7 +146,7 @@ function isValidAnnotationEditorMode(mode) {
  * @property {L10n} [l10n] - Localization service.
  * @property {boolean} [enablePermissions] - Enables PDF document permissions,
  *   when they exist. The default value is `false`.
- * @property {Object} [pageColors] - Overwrites background and foreground colors
+ * @property {object} [pageColors] - Overwrites background and foreground colors
  *   with user defined ones in order to improve readability in high contrast
  *   mode.
  * @property {boolean} [supportsPinchToZoom] - Enable zooming on pinch gesture.
@@ -622,7 +622,8 @@ class PDFViewer {
   }
 
   /**
-   * @param val - The scale of the pages (in percent or predefined value).
+   * @param {string} val - The scale of the pages (in percent or predefined
+   *   value).
    */
   set currentScaleValue(val) {
     if (!this.pdfDocument) {
@@ -732,7 +733,7 @@ class PDFViewer {
 
   /**
    * Currently only *some* permissions are supported.
-   * @returns {Object}
+   * @returns {object}
    */
   #initializePermissions(permissions) {
     const params = {
@@ -908,7 +909,7 @@ class PDFViewer {
   }
 
   /**
-   * @param {PDFDocumentProxy} pdfDocument
+   * @param {PDFDocumentProxy|null} pdfDocument
    */
   setDocument(pdfDocument) {
     if (this.pdfDocument) {
@@ -923,7 +924,9 @@ class PDFViewer {
       this.#annotationEditorUIManager?.destroy();
       this.#annotationEditorUIManager = null;
 
-      this.#annotationEditorMode = AnnotationEditorType.NONE;
+      if (this.#annotationEditorMode !== AnnotationEditorType.DISABLE) {
+        this.#annotationEditorMode = AnnotationEditorType.NONE;
+      }
       this.#printingAllowed = true;
     }
 
@@ -938,7 +941,9 @@ class PDFViewer {
       intent: "display",
     });
     const permissionsPromise = this.#enablePermissions
-      ? pdfDocument.getPermissions()
+      ? pdfDocument.getPermissions().catch(reason => {
+          console.error("getPermissions", reason);
+        })
       : Promise.resolve();
 
     const { eventBus, pageColors, viewer } = this;
@@ -1031,7 +1036,11 @@ class PDFViewer {
               this.#enableNewAltTextWhenAddingImage,
               this.#mlManager,
               this.#editorUndoBar,
-              this.#supportsPinchToZoom
+              this.#supportsPinchToZoom,
+              // GeckoView's toolbar sticks out of the editor.
+              typeof PDFJSDev === "undefined"
+                ? window.isGECKOVIEW
+                : PDFJSDev.test("GECKOVIEW")
             );
             eventBus.dispatch("annotationeditoruimanager", {
               source: this,
@@ -1400,6 +1409,8 @@ class PDFViewer {
       state = this.#scrollModePageState,
       viewer = this.viewer;
 
+    // Pause translation when inserting the new page in the DOM.
+    this.l10n.pause();
     // Temporarily remove all the pages from the DOM...
     viewer.textContent = "";
     // ... and clear out the active ones.
@@ -1450,6 +1461,7 @@ class PDFViewer {
       }
       viewer.append(spread);
     }
+    this.l10n.resume();
 
     state.scrollDown = pageNumber >= state.previousPageNumber;
     state.previousPageNumber = pageNumber;
@@ -1768,14 +1780,11 @@ class PDFViewer {
       return null;
     }
     const i = this._pageLabels.indexOf(label);
-    if (i < 0) {
-      return null;
-    }
-    return i + 1;
+    return i < 0 ? null : i + 1;
   }
 
   /**
-   * @typedef {Object} ScrollPageIntoViewParameters
+   * @typedef {object} ScrollPageIntoViewParameters
    * @property {number} pageNumber - The page number.
    * @property {Array} [destArray] - The original PDF destination array, in the
    *   format: <page-ref> </XYZ|/FitXXX> <args..>
@@ -2075,15 +2084,17 @@ class PDFViewer {
   }
 
   get isHorizontalScrollbarEnabled() {
-    return this.isInPresentationMode
-      ? false
-      : this.container.scrollWidth > this.container.clientWidth;
+    return (
+      !this.isInPresentationMode &&
+      this.container.scrollWidth > this.container.clientWidth
+    );
   }
 
   get isVerticalScrollbarEnabled() {
-    return this.isInPresentationMode
-      ? false
-      : this.container.scrollHeight > this.container.clientHeight;
+    return (
+      !this.isInPresentationMode &&
+      this.container.scrollHeight > this.container.clientHeight
+    );
   }
 
   _getVisiblePages() {
@@ -2398,6 +2409,8 @@ class PDFViewer {
     if (this._scrollMode === ScrollMode.PAGE) {
       this.#ensurePageViewVisible();
     } else {
+      // Pause translation when updating the spread mode in the DOM.
+      this.l10n.pause();
       // Temporarily remove all the pages from the DOM.
       viewer.textContent = "";
 
@@ -2420,6 +2433,7 @@ class PDFViewer {
           spread.append(pages[i].div);
         }
       }
+      this.l10n.resume();
     }
 
     if (!pageNumber) {
@@ -2468,7 +2482,7 @@ class PDFViewer {
               }
             }
           } else {
-            for (let i = currentIndex + 1, ii = numPages; i < ii; i++) {
+            for (let i = currentIndex + 1; i < numPages; i++) {
               const currentId = yArray[i],
                 expectedId = yArray[i - 1] + 1;
               if (currentId > expectedId) {
@@ -2561,7 +2575,7 @@ class PDFViewer {
   }
 
   /**
-   * @typedef {Object} ChangeScaleOptions
+   * @typedef {object} ChangeScaleOptions
    * @property {number} [drawingDelay]
    * @property {number} [scaleFactor]
    * @property {number} [steps]
@@ -2686,7 +2700,7 @@ class PDFViewer {
   }
 
   /**
-   * @typedef {Object} AnnotationEditorModeOptions
+   * @typedef {object} AnnotationEditorModeOptions
    * @property {number} mode - The editor mode (none, FreeText, ink, ...).
    * @property {string|null} [editId] - ID of the existing annotation to edit.
    * @property {boolean} [isFromKeyboard] - True if the mode change is due to a

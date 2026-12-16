@@ -355,26 +355,33 @@ describe("Reorganize Pages View", () => {
     it("should reorder thumbnails after dropping two adjacent pages", async () => {
       await Promise.all(
         pages.map(async ([browserName, page]) => {
-          pending("Fails consistently (issue #20814).");
-
-          await waitForThumbnailVisible(page, 1);
-          const rect2 = await getRect(page, getThumbnailSelector(2));
-          const rect4 = await getRect(page, getThumbnailSelector(4));
+          await waitForThumbnailVisible(page, [1, 3]);
           await waitAndClick(
             page,
             `.thumbnail:has(${getThumbnailSelector(1)}) input`
           );
+          // Keep the drop point within the browser viewport, which can be
+          // quite short depending on the platform (issue 20814).
+          await page.evaluate(selector => {
+            document
+              .querySelector(selector)
+              .scrollIntoView({ behavior: "instant", block: "end" });
+          }, getThumbnailSelector(3));
+          const rect2 = await getRect(page, getThumbnailSelector(2));
+          const rect3 = await getRect(page, getThumbnailSelector(3));
 
           const handlePagesEdited = await waitForPagesEdited(page);
+          // Drop the pages 1 and 2 on the center of the third thumbnail, i.e.
+          // just after it.
           await dragAndDrop(
             page,
             getThumbnailSelector(2),
-            [[0, rect4.y - rect2.y]],
+            [[0, rect3.y - rect2.y]],
             10
           );
           const pagesMapping = await awaitPromise(handlePagesEdited);
           const expected = [
-            3, 4, 1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+            3, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
           ];
           expect(pagesMapping)
             .withContext(`In ${browserName}`)
@@ -1664,6 +1671,121 @@ describe("Reorganize Pages View", () => {
         })
       );
     });
+
+    it("should update the deselect button and the label together (bug 2080269)", async () => {
+      await Promise.all(
+        pages.map(async ([browserName, page]) => {
+          await waitForThumbnailVisible(page, 1);
+          await waitForTextToBe(
+            page,
+            "#viewsManagerStatusActionLabel",
+            "Select pages"
+          );
+
+          // Record the label on button class changes.
+          await page.evaluate(() => {
+            const button = document.getElementById(
+              "viewsManagerStatusActionDeselectButton"
+            );
+            const label = document.getElementById(
+              "viewsManagerStatusActionLabel"
+            );
+            window.statusStates = [];
+            new MutationObserver(() => {
+              window.statusStates.push([
+                !button.classList.contains("hidden"),
+                label.textContent.trim(),
+              ]);
+            }).observe(button, {
+              attributes: true,
+              attributeFilter: ["class"],
+            });
+          });
+
+          const checkboxSelector = `.thumbnail:has(${getThumbnailSelector(1)}) input`;
+          const deselectButtonSelector =
+            "#viewsManagerStatusActionDeselectButton";
+          await waitAndClick(page, checkboxSelector);
+          await page.waitForSelector(`${deselectButtonSelector}:not(.hidden)`);
+          await waitAndClick(page, checkboxSelector);
+          await page.waitForSelector(`${deselectButtonSelector}.hidden`);
+
+          const states = await page.evaluate(() => window.statusStates);
+          expect(states)
+            .withContext(`In ${browserName}`)
+            .toEqual([
+              [true, `${FSI}1${PDI} selected`],
+              [false, "Select pages"],
+            ]);
+        })
+      );
+    });
+
+    it("should keep the latest label when translations finish out of order (bug 2080269)", async () => {
+      await Promise.all(
+        pages.map(async ([browserName, page]) => {
+          await waitForThumbnailVisible(page, 1);
+          const labelSelector = "#viewsManagerStatusActionLabel";
+          await waitForTextToBe(page, labelSelector, "Select pages");
+
+          // Delay "N selected" while checking and unchecking a thumbnail.
+          await page.evaluate(
+            selector => {
+              const { l10n } = document;
+              const formatMessages = l10n.formatMessages.bind(l10n);
+              window.delayedTranslations = [];
+              l10n.formatMessages = keys => {
+                const promise = formatMessages(keys);
+                if (
+                  !keys.some(
+                    ({ id }) =>
+                      id === "pdfjs-views-manager-pages-status-action-label"
+                  )
+                ) {
+                  return promise;
+                }
+                const delayed = promise.then(
+                  messages =>
+                    new Promise(resolve => {
+                      setTimeout(() => resolve(messages), 100);
+                    })
+                );
+                window.delayedTranslations.push(delayed);
+                return delayed;
+              };
+              const checkbox = document.querySelector(selector);
+              checkbox.click();
+              checkbox.click();
+            },
+            `.thumbnail:has(${getThumbnailSelector(1)}) input`
+          );
+          const delayedCount = await page.evaluate(async () => {
+            await Promise.all(window.delayedTranslations);
+            return window.delayedTranslations.length;
+          });
+          expect(delayedCount)
+            .withContext(`In ${browserName}: delayed translations`)
+            .toBeGreaterThan(0);
+
+          const [text, deselectHidden] = await page.$eval(
+            labelSelector,
+            (label, buttonSelector) => [
+              label.textContent.trim(),
+              document
+                .querySelector(buttonSelector)
+                .classList.contains("hidden"),
+            ],
+            "#viewsManagerStatusActionDeselectButton"
+          );
+          expect(text)
+            .withContext(`In ${browserName}: label`)
+            .toEqual("Select pages");
+          expect(deselectHidden)
+            .withContext(`In ${browserName}: deselect button hidden`)
+            .toBeTrue();
+        })
+      );
+    });
   });
 
   describe("Undo label reflects number of cut/deleted pages (bug 2010832)", () => {
@@ -2749,16 +2871,10 @@ describe("Reorganize Pages View", () => {
           );
           await awaitPromise(handlePagesEdited);
 
-          // After the drop the selection must be cleared: the deselect button
-          // must be hidden and the label must show the "no selection" state.
-          // Without the fix, the "2 selected" counter persists.
-          const deselectHidden = await page.$eval(
-            "#viewsManagerStatusActionDeselectButton",
-            el => el.classList.contains("hidden")
+          // Dropping clears the selection and restores the status label.
+          await page.waitForSelector(
+            "#viewsManagerStatusActionDeselectButton.hidden"
           );
-          expect(deselectHidden)
-            .withContext(`In ${browserName}: deselect button hidden`)
-            .toBeTrue();
 
           const labelId = await page.$eval(
             "#viewsManagerStatusActionLabel",
@@ -3344,6 +3460,50 @@ describe("Reorganize Pages View", () => {
       );
     });
 
+    it("must save a merged PDF as a modified copy of the original one (bug 2076546)", async () => {
+      await Promise.all(
+        pages.map(async ([browserName, page]) => {
+          await waitForThumbnailVisible(page, 1);
+
+          const originalUrl = await page.evaluate(
+            () => window.PDFViewerApplication._downloadUrl
+          );
+
+          const handleMerged = await createPromise(page, resolve => {
+            window.PDFViewerApplication.eventBus.on(
+              "thumbnailsloaded",
+              resolve,
+              { once: true }
+            );
+          });
+
+          const picker = await page.$("#viewsManagerAddFilePicker");
+          await picker.uploadFile(
+            path.join(__dirname, "../pdfs/three_pages_with_number.pdf")
+          );
+          await awaitPromise(handleMerged);
+
+          const downloads = await page.evaluate(async () => {
+            const app = window.PDFViewerApplication;
+            const calls = [];
+            app.downloadManager.download = (data, url, filename, isModified) =>
+              calls.push({ url, isModified });
+            // Saving must not clear the merged-document flag.
+            await app.downloadOrSave();
+            await app.downloadOrSave();
+            return calls;
+          });
+          expect(originalUrl).withContext(`In ${browserName}`).not.toEqual("");
+          expect(downloads)
+            .withContext(`In ${browserName}`)
+            .toEqual([
+              { url: originalUrl, isModified: true },
+              { url: originalUrl, isModified: true },
+            ]);
+        })
+      );
+    });
+
     it("should show only merged pages as selected when a page was pre-selected (bug 2034111)", async () => {
       await Promise.all(
         pages.map(async ([browserName, page]) => {
@@ -3879,6 +4039,83 @@ describe("Reorganize Pages View", () => {
             window.PDFViewerApplication._hasChanges()
           );
           expect(hasChanges).withContext(`In ${browserName}`).toBeTrue();
+        })
+      );
+    });
+  });
+
+  describe("Rendering a moved page", () => {
+    let pages;
+
+    beforeEach(async () => {
+      pages = await loadAndWait(
+        "tracemonkey.pdf",
+        `.page[data-page-number = "1"] .endOfContent`,
+        "page-fit",
+        null,
+        { enableSplitMerge: true }
+      );
+    });
+
+    afterEach(async () => {
+      await closePages(pages);
+    });
+
+    it("must re-render a moved page that was rendered before the move", async () => {
+      await Promise.all(
+        pages.map(async ([browserName, page]) => {
+          // The page that will be moved must have been rendered before the
+          // pages are renumbered, so that its operator list and its image
+          // objects are cached. It may already have been pre-rendered as the
+          // neighbour of the first page, hence don't wait for a `pagerendered`
+          // event but for its rendering state.
+          await page.evaluate(() => {
+            window.PDFViewerApplication.pdfViewer.currentPageNumber = 2;
+          });
+          await page.waitForFunction(
+            () =>
+              // RenderingStates.FINISHED
+              window.PDFViewerApplication.pdfViewer.getPageView(1)
+                .renderingState === 3
+          );
+
+          const handlePagesEdited = await waitForPagesEdited(page, "move");
+          await page.evaluate(() => {
+            const { eventBus, pdfDocument } = window.PDFViewerApplication;
+            const { pagesMapper } = pdfDocument;
+            pagesMapper.movePages(new Set([1]), [1], 2);
+            eventBus.dispatch("pagesedited", {
+              source: null,
+              pagesMapper,
+              type: "move",
+            });
+          });
+          const pagesMapping = await awaitPromise(handlePagesEdited);
+          expect(pagesMapping.slice(0, 3))
+            .withContext(`In ${browserName}`)
+            .toEqual([2, 1, 3]);
+
+          // Zoom and go to the moved page: it must be re-rendered, at the new
+          // scale, with the operator list and the image objects cached before
+          // the move.
+          const prevCanvasWidth = await page.evaluate(() => {
+            const { pdfViewer } = window.PDFViewerApplication;
+            const width = pdfViewer.getPageView(0).canvas.width;
+            pdfViewer.increaseScale({ drawingDelay: 0, scaleFactor: 2 });
+            pdfViewer.currentPageNumber = 1;
+            return width;
+          });
+          await page.waitForFunction(
+            prevWidth => {
+              const view = window.PDFViewerApplication.pdfViewer.getPageView(0);
+              return (
+                // RenderingStates.FINISHED
+                view.renderingState === 3 && view.canvas?.width > prevWidth
+              );
+            },
+            {},
+            prevCanvasWidth
+          );
         })
       );
     });

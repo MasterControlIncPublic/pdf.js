@@ -53,7 +53,7 @@ import {
   PDFDateString,
   renderRichText,
   setLayerDimensions,
-} from "./display_utils.js";
+} from "./dom_utils.js";
 import { AnnotationStorage } from "./annotation_storage.js";
 import { ColorConverters } from "../shared/scripting_utils.js";
 import { DOMSVGFactory } from "./svg_factory.js";
@@ -63,8 +63,8 @@ const GetElementsByNameSet = new WeakSet();
 const TIMEZONE_OFFSET = new Date().getTimezoneOffset() * 60 * 1000;
 
 /**
- * @typedef {Object} AnnotationElementParameters
- * @property {Object} data
+ * @typedef {object} AnnotationElementParameters
+ * @property {object} data
  * @property {HTMLDivElement} layer
  * @property {PDFLinkService} linkService
  * @property {BaseDownloadManager} [downloadManager]
@@ -72,7 +72,6 @@ const TIMEZONE_OFFSET = new Date().getTimezoneOffset() * 60 * 1000;
  * @property {string} [imageResourcesPath] - Path for image resources, mainly
  *   for annotation icons. Include trailing slash.
  * @property {boolean} renderForms
- * @property {Object} svgFactory
  * @property {boolean} [enableScripting]
  * @property {boolean} [hasJSActions]
  * @property {Map} [fieldObjects]
@@ -194,9 +193,9 @@ class AnnotationElement {
     this.downloadManager = parameters.downloadManager;
     this.imageResourcesPath = parameters.imageResourcesPath;
     this.renderForms = parameters.renderForms;
-    this.svgFactory = parameters.svgFactory;
     this.annotationStorage = parameters.annotationStorage;
     this.enableComment = parameters.enableComment;
+    this.enableAnnotationEditing = parameters.enableAnnotationEditing !== false;
     this.enableScripting = parameters.enableScripting;
     this.hasJSActions = parameters.hasJSActions;
     this._fieldObjects = parameters.fieldObjects;
@@ -216,8 +215,12 @@ class AnnotationElement {
     return !!(contentsObj?.str || richText?.str);
   }
 
+  static get _svgFactory() {
+    return shadow(this, "_svgFactory", new DOMSVGFactory());
+  }
+
   get _isEditable() {
-    return this.data.isEditable;
+    return this.enableAnnotationEditing && this.data.isEditable;
   }
 
   get hasPopupData() {
@@ -230,10 +233,7 @@ class AnnotationElement {
   get commentData() {
     const { data } = this;
     const editor = this.annotationStorage?.getEditor(data.id);
-    if (editor) {
-      return editor.getData();
-    }
-    return data;
+    return editor ? editor.getData() : data;
   }
 
   get hasCommentButton() {
@@ -274,10 +274,7 @@ class AnnotationElement {
         return [maxX, maxY];
       }
     }
-    if (rect) {
-      return [rect[2], rect[3]];
-    }
-    return null;
+    return rect ? [rect[2], rect[3]] : null;
   }
 
   _normalizePoint(point) {
@@ -391,7 +388,6 @@ class AnnotationElement {
 
   /**
    * Create an empty container for the annotation's HTML element.
-   *
    * @private
    * @param {boolean} ignoreBorder
    * @memberof AnnotationElement
@@ -641,7 +637,6 @@ class AnnotationElement {
 
   /**
    * Create quadrilaterals from the annotation's quadpoints.
-   *
    * @private
    * @memberof AnnotationElement
    */
@@ -692,7 +687,7 @@ class AnnotationElement {
     const width = rectTrX - rectBlX;
     const height = rectTrY - rectBlY;
 
-    const { svgFactory } = this;
+    const svgFactory = AnnotationElement._svgFactory;
     const svg = svgFactory.createElement("svg");
     svg.classList.add("quadrilateralsContainer");
     svg.setAttribute("width", 0);
@@ -739,9 +734,7 @@ class AnnotationElement {
    * Create a popup for the annotation's HTML element. This is used for
    * annotations that do not have a Popup entry in the dictionary, but
    * are of a type that works with popups (such as Highlight annotations).
-   *
-   * @param {Object} [popupData] - The data for the popup, if any.
-   *
+   * @param {object} [popupData] - The data for the popup, if any.
    * @private
    * @memberof AnnotationElement
    */
@@ -787,7 +780,6 @@ class AnnotationElement {
 
   /**
    * Render the annotation's HTML element(s).
-   *
    * @public
    * @memberof AnnotationElement
    */
@@ -806,10 +798,7 @@ class AnnotationElement {
       const fieldObj = this._fieldObjects.get(name) || [];
 
       for (const { page, id, exportValues } of fieldObj) {
-        if (page === -1) {
-          continue;
-        }
-        if (id === skipId) {
+        if (page === -1 || id === skipId) {
           continue;
         }
         const exportValue =
@@ -829,10 +818,7 @@ class AnnotationElement {
     for (const domElement of document.getElementsByName(name)) {
       const { exportValue } = domElement;
       const id = domElement.getAttribute("data-element-id");
-      if (id === skipId) {
-        continue;
-      }
-      if (!GetElementsByNameSet.has(domElement)) {
+      if (id === skipId || !GetElementsByNameSet.has(domElement)) {
         continue;
       }
       fields.push({ id, exportValue, domElement });
@@ -856,7 +842,6 @@ class AnnotationElement {
 
   /**
    * Get the HTML element(s) which can trigger a popup when clicked or hovered.
-   *
    * @public
    * @memberof AnnotationElement
    * @returns {Array<HTMLElement>|HTMLElement} An array of elements or an
@@ -1046,10 +1031,9 @@ class LinkAnnotationElement extends AnnotationElement {
 
   /**
    * Bind internal links to the link element.
-   *
    * @private
-   * @param {Object} link
-   * @param {Object} destination
+   * @param {object} link
+   * @param {object} destination
    * @param {string} [overlaidText]
    * @memberof LinkAnnotationElement
    */
@@ -1071,10 +1055,9 @@ class LinkAnnotationElement extends AnnotationElement {
 
   /**
    * Bind named actions to the link element.
-   *
    * @private
-   * @param {Object} link
-   * @param {Object} action
+   * @param {object} link
+   * @param {object} action
    * @param {string} [overlaidText]
    * @memberof LinkAnnotationElement
    */
@@ -1092,7 +1075,7 @@ class LinkAnnotationElement extends AnnotationElement {
 
   /**
    * Bind attachments to the link element.
-   * @param {Object} link
+   * @param {object} link
    * @param {string} attachmentId
    * @param {CatalogAttachment} attachment
    * @param {string} [overlaidText]
@@ -1134,8 +1117,8 @@ class LinkAnnotationElement extends AnnotationElement {
 
   /**
    * Bind SetOCGState actions to the link element.
-   * @param {Object} link
-   * @param {Object} action
+   * @param {object} link
+   * @param {object} action
    * @param {string} [overlaidText]
    */
   #bindSetOCGState(link, action, overlaidText = "") {
@@ -1152,10 +1135,12 @@ class LinkAnnotationElement extends AnnotationElement {
 
   /**
    * Bind JS actions to the link element.
-   *
    * @private
-   * @param {Object} link
-   * @param {Object} data
+   * @param {object} link
+   * @param {object} data
+   * @param {Map<string, Array<string>>} data.actions
+   * @param {string} data.id
+   * @param {string} [data.overlaidText]
    * @memberof LinkAnnotationElement
    */
   _bindJSAction(link, { actions, id, overlaidText }) {
@@ -1220,6 +1205,21 @@ class LinkAnnotationElement extends AnnotationElement {
           const fields = this._fieldObjects.get(fieldName) || [];
           for (const { id } of fields) {
             fieldIds.add(id);
+          }
+        }
+        // A non-terminal field stands for all its descendants, hence add
+        // the kids (the Set iterator also visits the newly added ids).
+        const kidIdsById = new Map();
+        for (const fields of this._fieldObjects.values()) {
+          for (const { id, kidIds } of fields) {
+            if (kidIds) {
+              kidIdsById.set(id, kidIds);
+            }
+          }
+        }
+        for (const id of fieldIds) {
+          for (const kidId of kidIdsById.get(id) || []) {
+            fieldIds.add(kidId);
           }
         }
         for (const fields of this._fieldObjects.values()) {
@@ -1402,7 +1402,6 @@ class WidgetAnnotationElement extends AnnotationElement {
 
   /**
    * Apply text styles to the text in the element.
-   *
    * @private
    * @param {HTMLDivElement} element
    * @memberof TextWidgetAnnotationElement
@@ -2714,10 +2713,9 @@ class PopupElement {
 
   get commentButtonColor() {
     const { color, opacity } = this.#firstElement.commentData;
-    if (!color) {
-      return null;
-    }
-    return this.#parent._commentManager.makeCommentColor(color, opacity);
+    return !color
+      ? null
+      : this.#parent._commentManager.makeCommentColor(color, opacity);
   }
 
   focusCommentButton() {
@@ -3184,15 +3182,12 @@ class LineAnnotationElement extends AnnotationElement {
     // that acts as the trigger for the popup. Only the line itself should
     // trigger the popup, not the entire container.
     const { data, width, height } = this;
-    const svg = this.svgFactory.create(
-      width,
-      height,
-      /* skipDimensions = */ true
-    );
+    const svgFactory = AnnotationElement._svgFactory;
+    const svg = svgFactory.create(width, height, /* skipDimensions = */ true);
 
     // PDF coordinates are calculated from a bottom left origin, so transform
     // the line coordinates to a top left origin for the SVG element.
-    const line = (this.#line = this.svgFactory.createElement("svg:line"));
+    const line = (this.#line = svgFactory.createElement("svg:line"));
     line.setAttribute("x1", data.rect[2] - data.lineCoordinates[0]);
     line.setAttribute("y1", data.rect[3] - data.lineCoordinates[1]);
     line.setAttribute("x2", data.rect[2] - data.lineCoordinates[2]);
@@ -3239,17 +3234,14 @@ class SquareAnnotationElement extends AnnotationElement {
     // trigger for the popup. Only the square itself should trigger the
     // popup, not the entire container.
     const { data, width, height } = this;
-    const svg = this.svgFactory.create(
-      width,
-      height,
-      /* skipDimensions = */ true
-    );
+    const svgFactory = AnnotationElement._svgFactory;
+    const svg = svgFactory.create(width, height, /* skipDimensions = */ true);
 
     // The browser draws half of the borders inside the square and half of
     // the borders outside the square by default. This behavior cannot be
     // changed programmatically, so correct for that here.
     const borderWidth = data.borderStyle.width;
-    const square = (this.#square = this.svgFactory.createElement("svg:rect"));
+    const square = (this.#square = svgFactory.createElement("svg:rect"));
     square.setAttribute("x", borderWidth / 2);
     square.setAttribute("y", borderWidth / 2);
     square.setAttribute("width", width - borderWidth);
@@ -3296,18 +3288,14 @@ class CircleAnnotationElement extends AnnotationElement {
     // trigger for the popup. Only the circle itself should trigger the
     // popup, not the entire container.
     const { data, width, height } = this;
-    const svg = this.svgFactory.create(
-      width,
-      height,
-      /* skipDimensions = */ true
-    );
+    const svgFactory = AnnotationElement._svgFactory;
+    const svg = svgFactory.create(width, height, /* skipDimensions = */ true);
 
     // The browser draws half of the borders inside the circle and half of
     // the borders outside the circle by default. This behavior cannot be
     // changed programmatically, so correct for that here.
     const borderWidth = data.borderStyle.width;
-    const circle = (this.#circle =
-      this.svgFactory.createElement("svg:ellipse"));
+    const circle = (this.#circle = svgFactory.createElement("svg:ellipse"));
     circle.setAttribute("cx", width / 2);
     circle.setAttribute("cy", height / 2);
     circle.setAttribute("rx", width / 2 - borderWidth / 2);
@@ -3364,11 +3352,8 @@ class PolylineAnnotationElement extends AnnotationElement {
     if (!vertices) {
       return this.container;
     }
-    const svg = this.svgFactory.create(
-      width,
-      height,
-      /* skipDimensions = */ true
-    );
+    const svgFactory = AnnotationElement._svgFactory;
+    const svg = svgFactory.create(width, height, /* skipDimensions = */ true);
 
     // Convert the vertices array to a single points string that the SVG
     // polyline element expects ("x1,y1 x2,y2 ..."). PDF coordinates are
@@ -3382,7 +3367,7 @@ class PolylineAnnotationElement extends AnnotationElement {
     }
     points = points.join(" ");
 
-    const polyline = (this.#polyline = this.svgFactory.createElement(
+    const polyline = (this.#polyline = svgFactory.createElement(
       this.svgElementName
     ));
     polyline.setAttribute("points", points);
@@ -3502,13 +3487,9 @@ class InkAnnotationElement extends AnnotationElement {
     } = this;
     const { transform, width, height } = this.#getTransform(rotation, rect);
 
-    const svg = this.svgFactory.create(
-      width,
-      height,
-      /* skipDimensions = */ true
-    );
-    const g = (this.#polylinesGroupElement =
-      this.svgFactory.createElement("svg:g"));
+    const svgFactory = AnnotationElement._svgFactory;
+    const svg = svgFactory.create(width, height, /* skipDimensions = */ true);
+    const g = (this.#polylinesGroupElement = svgFactory.createElement("svg:g"));
     svg.append(g);
     // Ensure that the 'stroke-width' is always non-zero, since otherwise it
     // won't be possible to open/close the popup (note e.g. issue 11122).
@@ -3521,7 +3502,7 @@ class InkAnnotationElement extends AnnotationElement {
     g.setAttribute("transform", transform);
 
     for (const inkList of inkLists) {
-      const polyline = this.svgFactory.createElement(this.svgElementName);
+      const polyline = svgFactory.createElement(this.svgElementName);
       this.#polylines.push(polyline);
       polyline.setAttribute("points", inkList.join(","));
       g.append(polyline);
@@ -3854,9 +3835,14 @@ class MediaAnnotationElement extends AnnotationElement {
     }
 
     const { signal } = this.#abortController;
-    const url = URL.createObjectURL(new Blob([content], { type: contentType }));
+    const blob = new Blob([content], { type: contentType });
+    // Blob clears types containing characters outside U+0020-U+007E.
+    if (!/^(?:video|audio)\//.test(blob.type)) {
+      return;
+    }
+    const url = URL.createObjectURL(blob);
     this.#contentUrl = url;
-    const isAudio = contentType.startsWith("audio/");
+    const isAudio = blob.type.startsWith("audio/");
     const media = document.createElement(isAudio ? "audio" : "video");
     this.#media = media;
     media.className = "mediaContent";
@@ -3939,7 +3925,7 @@ class MediaAnnotationElement extends AnnotationElement {
 }
 
 /**
- * @typedef {Object} AnnotationLayerParameters
+ * @typedef {object} AnnotationLayerParameters
  * @property {PageViewport} viewport
  * @property {HTMLDivElement} div
  * @property {Array} annotations
@@ -3950,10 +3936,12 @@ class MediaAnnotationElement extends AnnotationElement {
  * @property {string} [imageResourcesPath] - Path for image resources, mainly
  *   for annotation icons. Include trailing slash.
  * @property {boolean} renderForms
+ * @property {boolean} [enableAnnotationEditing] - Allow editing existing
+ *   annotations. The default value is `true`.
  * @property {boolean} [enableScripting] - Enable embedded script execution.
  * @property {boolean} [hasJSActions] - Some fields have JS actions.
  *   The default value is `false`.
- * @property {Map<string, Array<Object>> | null} [fieldObjects]
+ * @property {Map<string, Array<object>> | null} [fieldObjects]
  * @property {Map<string, HTMLCanvasElement>} [annotationCanvasMap]
  * @property {TextAccessibilityManager} [accessibilityManager]
  * @property {AnnotationEditorUIManager} [annotationEditorUIManager]
@@ -4025,7 +4013,6 @@ class AnnotationLayer {
 
   /**
    * Render a new annotation layer with all annotation elements.
-   *
    * @param {AnnotationLayerParameters} params
    * @memberof AnnotationLayer
    */
@@ -4043,9 +4030,9 @@ class AnnotationLayer {
       downloadManager: params.downloadManager,
       imageResourcesPath: params.imageResourcesPath || "",
       renderForms: params.renderForms !== false,
-      svgFactory: new DOMSVGFactory(),
       annotationStorage: this.#annotationStorage,
       enableComment: params.enableComment === true,
+      enableAnnotationEditing: params.enableAnnotationEditing !== false,
       enableScripting: params.enableScripting === true,
       hasJSActions: params.hasJSActions,
       fieldObjects: params.fieldObjects,
@@ -4235,15 +4222,13 @@ class AnnotationLayer {
 
   /**
    * Add link annotations to the annotation layer.
-   *
-   * @param {Array<Object>} annotations
+   * @param {Array<object>} annotations
    */
   async addLinkAnnotations(annotations) {
     const elementParams = {
       data: null,
       layer: this.div,
       linkService: this.#linkService,
-      svgFactory: new DOMSVGFactory(),
       parent: this,
     };
     for (const data of annotations) {
@@ -4264,7 +4249,6 @@ class AnnotationLayer {
 
   /**
    * Update the annotation elements on existing annotation layer.
-   *
    * @param {AnnotationLayerParameters} viewport
    * @memberof AnnotationLayer
    */

@@ -23,7 +23,7 @@ import {
   KeyboardManager,
 } from "./tools.js";
 import { FeatureTest, shadow, unreachable } from "../../shared/util.js";
-import { noContextMenu, stopEvent } from "../display_utils.js";
+import { noContextMenu, stopEvent } from "../dom_utils.js";
 import { AltText } from "./alt_text.js";
 import { Comment } from "./comment.js";
 import { EditorToolbar } from "./toolbar.js";
@@ -31,7 +31,7 @@ import { MathClamp } from "../../shared/math_clamp.js";
 import { TouchManager } from "../touch_manager.js";
 
 /**
- * @typedef {Object} AnnotationEditorParameters
+ * @typedef {object} AnnotationEditorParameters
  * @property {AnnotationEditorUIManager} uiManager - the global manager
  * @property {AnnotationEditorLayer} parent - the layer containing this editor
  * @property {string} id - editor id
@@ -241,7 +241,7 @@ class AnnotationEditor {
 
   /**
    * Initialize the l10n stuff for this type of editor.
-   * @param {Object} l10n
+   * @param {object} l10n
    */
   static initialize(l10n, _uiManager) {
     AnnotationEditor._l10n ??= l10n;
@@ -361,7 +361,7 @@ class AnnotationEditor {
 
   /**
    * Add some commands into the CommandManager (undo/redo stuff).
-   * @param {Object} params
+   * @param {object} params
    */
   addCommands(params) {
     this._uiManager.addCommands(params);
@@ -419,11 +419,7 @@ class AnnotationEditor {
    * @param {FocusEvent} event
    */
   focusout(event) {
-    if (!this._focusEventsAllowed) {
-      return;
-    }
-
-    if (!this.isAttachedToDOM) {
+    if (!this._focusEventsAllowed || !this.isAttachedToDOM) {
       return;
     }
 
@@ -650,6 +646,41 @@ class AnnotationEditor {
     x *= pageWidth;
     y *= pageHeight;
 
+    let tx = 0;
+    let ty = 0;
+    const toolbar =
+      this._uiManager._keepToolbarInPage && this._editToolbar?.div;
+    if (toolbar?.offsetParent) {
+      // Offset metrics ignore transforms; include the toolbar before rotating.
+      const scale = this.parentScale;
+      const toolbarLeft = toolbar.offsetLeft + this.div.clientLeft;
+      const toolbarTop = toolbar.offsetTop + this.div.clientTop;
+      const left = Math.min(0, toolbarLeft) / scale;
+      const top = Math.min(0, toolbarTop) / scale;
+      const widthWithToolbar =
+        width -
+        left +
+        Math.max(0, toolbarLeft + toolbar.offsetWidth - this.div.offsetWidth) /
+          scale;
+      const heightWithToolbar =
+        height -
+        top +
+        Math.max(0, toolbarTop + toolbar.offsetHeight - this.div.offsetHeight) /
+          scale;
+      // Keep the editor in the page if the toolbar cannot fit.
+      if (widthWithToolbar <= (rotation % 180 ? pageHeight : pageWidth)) {
+        width = widthWithToolbar;
+        tx = left;
+      }
+      if (heightWithToolbar <= (rotation % 180 ? pageWidth : pageHeight)) {
+        height = heightWithToolbar;
+        ty = top;
+      }
+      [tx, ty] = AnnotationEditor.#rotatePoint(tx, ty, rotation);
+      x += tx;
+      y += ty;
+    }
+
     if (this._mustFixPosition) {
       switch (rotation) {
         case 0:
@@ -671,8 +702,8 @@ class AnnotationEditor {
       }
     }
 
-    this.x = x /= pageWidth;
-    this.y = y /= pageHeight;
+    this.x = x = (x - tx) / pageWidth;
+    this.y = y = (y - ty) / pageHeight;
 
     const [bx, by] = this.getBaseTranslation();
     x += bx;
@@ -1828,7 +1859,7 @@ class AnnotationEditor {
 
   /**
    * Rotate the editor when the page is rotated.
-   * @param {number} angle
+   * @param {number} _angle
    */
   rotate(_angle) {}
 
@@ -1839,7 +1870,7 @@ class AnnotationEditor {
 
   /**
    * Serialize the editor when it has been deleted.
-   * @returns {Object}
+   * @returns {object}
    */
   serializeDeleted() {
     return {
@@ -1857,8 +1888,8 @@ class AnnotationEditor {
    *
    * To implement in subclasses.
    * @param {boolean} [isForCopying]
-   * @param {Object | null} [context]
-   * @returns {Object | null}
+   * @param {object | null} [context]
+   * @returns {object | null}
    */
   serialize(isForCopying = false, context = null) {
     return {
@@ -1874,8 +1905,7 @@ class AnnotationEditor {
   /**
    * Deserialize the editor.
    * The result of the deserialization is a new editor.
-   *
-   * @param {Object} data
+   * @param {object} data
    * @param {AnnotationEditorLayer} parent
    * @param {AnnotationEditorUIManager} uiManager
    * @returns {Promise<AnnotationEditor | null>}
@@ -2177,16 +2207,23 @@ class AnnotationEditor {
     if (!this._editToolbar) {
       this.addEditToolbar().then(() => {
         if (this.div?.classList.contains("selectedEditor")) {
-          // The editor can have been unselected while we were waiting for the
-          // edit toolbar to be created, hence we want to be sure that this
-          // editor is still selected.
-          this._editToolbar?.show();
+          // Selection may have changed while the toolbar was being created.
+          this.#showEditToolbar();
         }
       });
       return;
     }
-    this._editToolbar?.show();
+    this.#showEditToolbar();
     this.#altText?.toggleAltTextBadge(false);
+  }
+
+  #showEditToolbar() {
+    this._editToolbar?.show();
+    if (this._uiManager._keepToolbarInPage) {
+      // Include the newly visible toolbar in the bounds.
+      this.fixAndSetPosition();
+      this._onTranslated();
+    }
   }
 
   focus() {
@@ -2329,7 +2366,7 @@ class AnnotationEditor {
 
   /**
    * Get the data to report to the telemetry when the editor is added.
-   * @returns {Object}
+   * @returns {object}
    */
   get telemetryInitialData() {
     return { action: "added" };
@@ -2337,7 +2374,7 @@ class AnnotationEditor {
 
   /**
    * The telemetry data to use when saving/printing.
-   * @returns {Object|null}
+   * @returns {object | null}
    */
   get telemetryFinalData() {
     return null;
@@ -2414,7 +2451,7 @@ class AnnotationEditor {
 
   /**
    * Render an annotation in the annotation layer.
-   * @param {Object} annotation
+   * @param {object} annotation
    * @returns {HTMLElement|null}
    */
   renderAnnotationElement(annotation) {

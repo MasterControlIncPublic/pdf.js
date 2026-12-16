@@ -17,6 +17,7 @@ import {
   awaitPromise,
   closePages,
   createPromise,
+  decodePNG,
   getRect,
   getSpanRectFromText,
   loadAndWait,
@@ -27,9 +28,9 @@ import {
   waitAndClick,
   waitForPageChanging,
   waitForPageRendered,
+  waitForTextToBe,
 } from "./test_utils.mjs";
 import path from "path";
-import { PNG } from "pngjs";
 
 const __dirname = import.meta.dirname;
 
@@ -479,7 +480,7 @@ describe("PDF viewer", () => {
 
             const element = await page.$(`.page[data-page-number="1"]`);
             const png = await element.screenshot({ type: "png" });
-            const pageImage = PNG.sync.read(Buffer.from(png));
+            const pageImage = await decodePNG(png);
             let buffer = new Uint32Array(pageImage.data.buffer);
 
             // Search for the first red pixel.
@@ -497,6 +498,105 @@ describe("PDF viewer", () => {
               break;
             }
           }
+        })
+      );
+    });
+  });
+
+  describe("Page background under the canvas (bug 2070624)", () => {
+    let pages;
+
+    beforeEach(async () => {
+      pages = await loadAndWait("tracemonkey.pdf", ".textLayer .endOfContent");
+    });
+
+    afterEach(async () => {
+      await closePages(pages);
+    });
+
+    it("must only paint the page background when there's no main canvas", async () => {
+      await Promise.all(
+        pages.map(async ([browserName, page]) => {
+          const getBackgroundColor = pageNumber =>
+            page.evaluate(
+              n =>
+                getComputedStyle(
+                  document.querySelector(`.page[data-page-number="${n}"]`)
+                ).backgroundColor,
+              pageNumber
+            );
+
+          expect(await getBackgroundColor(1))
+            .withContext(`In ${browserName}, rendered page`)
+            .toEqual("rgba(0, 0, 0, 0)");
+          expect(await getBackgroundColor(14))
+            .withContext(`In ${browserName}, not rendered page`)
+            .toEqual("rgb(255, 255, 255)");
+
+          const handle = await waitForPageRendered(page, 1);
+          await page.evaluate(() => window.PDFViewerApplication.zoomIn());
+          await awaitPromise(handle);
+
+          expect(await getBackgroundColor(1))
+            .withContext(`In ${browserName}, re-rendered page`)
+            .toEqual("rgba(0, 0, 0, 0)");
+
+          const redrawHandle = await waitForPageRendered(page, 1);
+          const backgroundAfterReset = await page.evaluate(() => {
+            const { pdfViewer } = window.PDFViewerApplication;
+            const pageView = pdfViewer.getPageView(0);
+            pageView.reset();
+            // Capture the placeholder before scheduling a redraw.
+            const { backgroundColor } = getComputedStyle(pageView.div);
+            pdfViewer.update();
+            return backgroundColor;
+          });
+          await awaitPromise(redrawHandle);
+
+          expect(backgroundAfterReset)
+            .withContext(`In ${browserName}, reset page`)
+            .toEqual("rgb(255, 255, 255)");
+          expect(await getBackgroundColor(1))
+            .withContext(`In ${browserName}, redrawn page`)
+            .toEqual("rgba(0, 0, 0, 0)");
+        })
+      );
+    });
+
+    it("must paint the page background when a worker rendering is paused before any frame (issue 22229)", async () => {
+      await Promise.all(
+        pages.map(async ([browserName, page]) => {
+          await page.evaluate(() => {
+            const { pdfViewer } = window.PDFViewerApplication;
+            const { renderingQueue } = pdfViewer;
+            // Pause at the first onContinue callback.
+            renderingQueue.isHighestPriority = () => false;
+            renderingQueue.renderHighestPriority = () => {};
+            const pageView = pdfViewer.getPageView(0);
+            pageView.reset();
+            pageView.draw().catch(() => {});
+          });
+          await page.waitForFunction(
+            () =>
+              window.PDFViewerApplication.pdfViewer.getPageView(0)
+                .renderingState === 2 /* RenderingStates.PAUSED */
+          );
+
+          const { isWorkerRendering, backgroundColor } = await page.evaluate(
+            () => {
+              const pageView =
+                window.PDFViewerApplication.pdfViewer.getPageView(0);
+              return {
+                isWorkerRendering: pageView.renderTask.isWorkerRendering,
+                backgroundColor: getComputedStyle(pageView.div).backgroundColor,
+              };
+            }
+          );
+
+          expect(isWorkerRendering).withContext(`In ${browserName}`).toBeTrue();
+          expect(backgroundColor)
+            .withContext(`In ${browserName}`)
+            .toEqual("rgb(255, 255, 255)");
         })
       );
     });
@@ -760,6 +860,33 @@ describe("PDF viewer", () => {
                     bottomRight: "#ff0000", // bright red
                   })
                 );
+            });
+          });
+
+          it("must paint the page background when only the detail view is left (bug 2070624)", async () => {
+            await forEachPage(async (browserName, page) => {
+              await page.waitForSelector(
+                ".page[data-page-number='1'] canvas:nth-child(2)"
+              );
+
+              const { canvasCount, backgroundColor } = await page.evaluate(
+                () => {
+                  const pageView =
+                    window.PDFViewerApplication.pdfViewer.getPageView(0);
+                  // Remove only the main canvas.
+                  pageView._resetCanvas();
+                  return {
+                    canvasCount: pageView.div.querySelectorAll("canvas").length,
+                    backgroundColor: getComputedStyle(pageView.div)
+                      .backgroundColor,
+                  };
+                }
+              );
+
+              expect(canvasCount).withContext(`In ${browserName}`).toBe(1);
+              expect(backgroundColor)
+                .withContext(`In ${browserName}`)
+                .toEqual("rgb(255, 255, 255)");
             });
           });
         });
@@ -1204,6 +1331,56 @@ describe("PDF viewer", () => {
           expect(await getCanvasCount())
             .withContext(`In ${browserName}, after the two zoom-out`)
             .toBe(1);
+        });
+      });
+    });
+
+    describe("when the detail view rendering is cancelled", () => {
+      const forEachPage = setupPages("300%", 1, -1);
+
+      it("must release the cancelled canvas", async () => {
+        await forEachPage(async (browserName, page) => {
+          await page.waitForFunction(
+            () =>
+              window.PDFViewerApplication.pdfViewer.getPageView(0)?.detailView
+                ?.renderingState === /* RenderingStates.FINISHED = */ 3
+          );
+
+          const handle = await createPromise(page, resolve => {
+            const removedCanvases = [];
+            const { remove } = Element.prototype;
+            Element.prototype.remove = function () {
+              if (this instanceof HTMLCanvasElement) {
+                removedCanvases.push(this);
+              }
+              remove.call(this);
+            };
+            const controller = new AbortController();
+            window.PDFViewerApplication.eventBus.on(
+              "pagerender",
+              ({ source }) => {
+                if (source.pageView?.detailView !== source) {
+                  return;
+                }
+                controller.abort();
+                source.reset({ keepCanvas: true });
+                Element.prototype.remove = remove;
+                resolve(removedCanvases.map(c => [c.width, c.height]));
+              },
+              { signal: controller.signal }
+            );
+            const container = document.getElementById("viewerContainer");
+            container.scrollTop += 1600;
+            container.scrollLeft += 1100;
+          });
+          const sizes = await awaitPromise(handle);
+
+          expect(sizes.length)
+            .withContext(`In ${browserName}`)
+            .toBeGreaterThan(0);
+          expect(sizes)
+            .withContext(`In ${browserName}`)
+            .toEqual(sizes.map(() => [0, 0]));
         });
       });
     });
@@ -1939,20 +2116,14 @@ describe("PDF viewer", () => {
           );
 
           // Wait for an outline item to receive the "selected" class.
-          const item = await page.waitForSelector(
-            "#outlinesView .treeItemToggler:not(.treeItemsHidden) + a + .treeItems > .treeItem.selected",
-            {
-              visible: true,
-            }
-          );
+          const itemSelector =
+            "#outlinesView .treeItemToggler:not(.treeItemsHidden) + a + .treeItems > .treeItem.selected";
+          const item = await page.waitForSelector(itemSelector, {
+            visible: true,
+          });
           const isVisible = await item.isIntersectingViewport();
           expect(isVisible).withContext(`In ${browserName}`).toBeTrue();
-          const outlineItemText = await item.evaluate(el =>
-            el.textContent.trim()
-          );
-          expect(outlineItemText)
-            .withContext(`In ${browserName}`)
-            .toBe("Fire Lots of Lawyers");
+          await waitForTextToBe(page, itemSelector, "Fire Lots of Lawyers");
         })
       );
     });
@@ -2348,6 +2519,53 @@ describe("PDF viewer", () => {
           await page.waitForFunction(
             () => window.PDFViewerApplication.pdfDocument?.numPages === 3
           );
+        })
+      );
+    });
+  });
+
+  describe("Editing stays disabled after opening another PDF (issue 21899)", () => {
+    let pages;
+
+    beforeEach(async () => {
+      pages = await loadAndWait(
+        "tracemonkey.pdf",
+        ".textLayer .endOfContent",
+        undefined,
+        undefined,
+        { annotationEditorMode: -1 }
+      );
+    });
+
+    afterEach(async () => {
+      await closePages(pages);
+    });
+
+    it("must not enable editing for the new document", async () => {
+      await Promise.all(
+        pages.map(async ([browserName, page]) => {
+          const isEditingDisabled = () =>
+            window.PDFViewerApplication.pdfViewer.annotationEditorMode === -1;
+
+          expect(await page.evaluate(isEditingDisabled))
+            .withContext(`In ${browserName}`)
+            .toBeTrue();
+
+          // Editor manager creation, if enabled, precedes "pagesinit".
+          const handle = await createPromise(page, resolve => {
+            window.PDFViewerApplication.eventBus.on("pagesinit", resolve, {
+              once: true,
+            });
+          });
+          const fileInput = await page.$("#fileInput");
+          await fileInput.uploadFile(
+            path.join(__dirname, "../pdfs/basicapi.pdf")
+          );
+          await awaitPromise(handle);
+
+          expect(await page.evaluate(isEditingDisabled))
+            .withContext(`In ${browserName}`)
+            .toBeTrue();
         })
       );
     });

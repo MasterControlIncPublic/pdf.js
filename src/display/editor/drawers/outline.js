@@ -22,6 +22,7 @@ class Outline {
   focusOutline = null;
 
   /**
+   * @abstract
    * @returns {string} The SVG path of the outline.
    */
   toSVGPath() {
@@ -29,7 +30,7 @@ class Outline {
   }
 
   /**
-   * @type {Object|null} The bounding box of the outline.
+   * @type {object | null} The bounding box of the outline.
    */
   // eslint-disable-next-line getter-return
   get box() {
@@ -40,20 +41,20 @@ class Outline {
     unreachable("Abstract method `serialize` must be implemented.");
   }
 
-  /** @type {Object} */
+  /** @type {object} */
   // eslint-disable-next-line getter-return
   get defaultSVGProperties() {
     unreachable("Abstract getter `defaultSVGProperties` must be implemented.");
   }
 
-  /** @type {Object} SVG properties used to finalize a drawing session. */
+  /** @type {object} SVG properties used to finalize a drawing session. */
   get defaultProperties() {
     return this.defaultSVGProperties;
   }
 
   /**
    * @param {number} _rotation - the rotation to apply to the outline.
-   * @returns {Object|null}
+   * @returns {object | null}
    */
   getFocusSVGProperties(_rotation) {
     return null;
@@ -93,7 +94,7 @@ class Outline {
 
   /**
    * @param {number} _rotation
-   * @returns {Object} the SVG properties to apply to the rotated shape.
+   * @returns {object} the SVG properties to apply to the rotated shape.
    */
   updateRotation(_rotation) {
     return {};
@@ -102,7 +103,7 @@ class Outline {
   /**
    * Called on each resizing step, hence the outline itself is unchanged.
    * @param {Array<number>} _bbox - the bounding box being resized to.
-   * @returns {Object} the SVG properties to apply to the resizing shape.
+   * @returns {object} the SVG properties to apply to the resizing shape.
    */
   getPathResizingSVGProperties(_bbox) {
     return {};
@@ -111,7 +112,7 @@ class Outline {
   /**
    * Called once the resizing is done, hence the outline can be updated.
    * @param {Array<number>} _bbox - the new bounding box.
-   * @returns {Object} the SVG properties to apply to the resized shape.
+   * @returns {object} the SVG properties to apply to the resized shape.
    */
   getPathResizedSVGProperties(_bbox) {
     return {};
@@ -121,7 +122,7 @@ class Outline {
    * Called once the translation is done, hence the outline can be updated.
    * @param {Array<number>} _bbox - the new bounding box.
    * @param {Array<number>} _parentDimensions
-   * @returns {Object} the SVG properties to apply to the translated shape.
+   * @returns {object} the SVG properties to apply to the translated shape.
    */
   getPathTranslatedSVGProperties(_bbox, _parentDimensions) {
     return {};
@@ -180,28 +181,38 @@ class Outline {
     return Math.round(x * 10000);
   }
 
-  static _normalizePoint(x, y, parentWidth, parentHeight, rotation) {
+  static _normalizePoint(x, y, parentWidth, parentHeight, rotation, dest = []) {
     switch (rotation) {
       case 90:
-        return [1 - y / parentWidth, x / parentHeight];
+        dest[0] = 1 - y / parentWidth;
+        dest[1] = x / parentHeight;
+        break;
       case 180:
-        return [1 - x / parentWidth, 1 - y / parentHeight];
+        dest[0] = 1 - x / parentWidth;
+        dest[1] = 1 - y / parentHeight;
+        break;
       case 270:
-        return [y / parentWidth, 1 - x / parentHeight];
+        dest[0] = y / parentWidth;
+        dest[1] = 1 - x / parentHeight;
+        break;
       default:
-        return [x / parentWidth, y / parentHeight];
+        dest[0] = x / parentWidth;
+        dest[1] = y / parentHeight;
+        break;
     }
+    return dest;
   }
 
-  static createBezierPoints(x1, y1, x2, y2, x3, y3) {
-    return [
+  static createBezierPoints(x1, y1, x2, y2, x3, y3, dest = []) {
+    dest.push(
       (x1 + 5 * x2) / 6,
       (y1 + 5 * y2) / 6,
       (5 * x2 + x3) / 6,
       (5 * y2 + y3) / 6,
       (x2 + x3) / 2,
-      (y2 + y3) / 2,
-    ];
+      (y2 + y3) / 2
+    );
+    return dest;
   }
 }
 

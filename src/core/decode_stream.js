@@ -121,31 +121,36 @@ class DecodeStream extends BaseStream {
 
   async asyncGetBytesFromDecompressionStream(name) {
     this.stream.reset();
-    const bytes = this.stream.isAsync
-      ? await this.stream.asyncGetBytes()
-      : this.stream.getBytes();
+    const bytes =
+      (this.stream.isAsync && (await this.stream.asyncGetBytes())) ||
+      this.stream.getBytes();
 
     try {
       const { readable, writable } = new DecompressionStream(name);
       const writer = writable.getWriter();
-      await writer.ready;
-
-      // We can't await writer.write() because it'll block until the reader
-      // starts which happens few lines below.
-      writer
-        .write(bytes)
-        .then(async () => {
-          await writer.ready;
-          await writer.close();
-        })
-        .catch(() => {});
+      // Don't await the writer: it only makes progress once the reader pulls.
+      // close() is queued behind write(), so the stream is only closed once
+      // all the bytes have been written.
+      // Handle decompression errors through reader.read() below.
+      writer.write(bytes).catch(() => {});
+      writer.close().catch(() => {});
 
       const chunks = [];
       let totalLength = 0;
 
-      for await (const chunk of readable) {
+      // Faster than `for await`.
+      const reader = readable.getReader();
+      while (true) {
+        const { value: chunk, done } = await reader.read();
+        if (done) {
+          break;
+        }
         chunks.push(chunk);
         totalLength += chunk.byteLength;
+      }
+      // Avoid copying single-chunk output.
+      if (chunks.length === 1) {
+        return { decompressed: chunks[0], compressed: bytes };
       }
       const data = new Uint8Array(totalLength);
       let offset = 0;
@@ -225,9 +230,12 @@ class StreamsSequenceStream extends DecodeStream {
       throw reason;
     }
     const bufferLength = this.bufferLength;
-    const newLength = bufferLength + chunk.length;
+    // Add a line feed after each stream, so that a token or a comment cannot
+    // continue into the next one.
+    const newLength = bufferLength + chunk.length + 1;
     const buffer = this.ensureBuffer(newLength);
     buffer.set(chunk, bufferLength);
+    buffer[newLength - 1] = 0x0a;
     this.bufferLength = newLength;
   }
 

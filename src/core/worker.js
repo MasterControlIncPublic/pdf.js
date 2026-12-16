@@ -16,12 +16,9 @@
 import {
   AbortException,
   assert,
-  getVerbosityLevel,
-  info,
   isNodeJS,
   PasswordException,
   setVerbosityLevel,
-  VerbosityLevel,
   warn,
 } from "../shared/util.js";
 import {
@@ -34,6 +31,7 @@ import { LocalPdfManager, NetworkPdfManager } from "./pdf_manager.js";
 import { MessageHandler, wrapReason } from "../shared/message_handler.js";
 import { AnnotationFactory } from "./annotation.js";
 import { clearGlobalCaches } from "./cleanup_helper.js";
+import { importPrintedAppearances } from "./editor/print_appearances.js";
 import { incrementalUpdate } from "./writer.js";
 import { PDFEditor } from "./editor/pdf_editor.js";
 import { PDFWorkerStream } from "./worker_stream.js";
@@ -84,17 +82,6 @@ class WorkerMessageHandler {
   }
 
   static setup(handler, port) {
-    let testMessageProcessed = false;
-    handler.on("test", data => {
-      if (testMessageProcessed) {
-        return; // we already processed 'test' message once
-      }
-      testMessageProcessed = true;
-
-      // Ensure that `TypedArray`s can be sent to the worker.
-      handler.send("test", data instanceof Uint8Array);
-    });
-
     handler.on("configure", data => {
       setVerbosityLevel(data.verbosity);
     });
@@ -115,7 +102,6 @@ class WorkerMessageHandler {
     let terminated = false;
     let cancelXHRs = null;
     const WorkerTasks = new Set();
-    const verbosity = getVerbosityLevel();
 
     const { docId, apiVersion } = docParams;
     const workerVersion =
@@ -124,8 +110,7 @@ class WorkerMessageHandler {
         : null;
     if (apiVersion !== workerVersion) {
       throw new Error(
-        `The API version "${apiVersion}" does not match ` +
-          `the Worker version "${workerVersion}".`
+        `The API version "${apiVersion}" does not match the Worker version "${workerVersion}".`
       );
     }
 
@@ -493,7 +478,7 @@ class WorkerMessageHandler {
         const annotationPromises = [];
         let task = null;
         try {
-          for (let i = 0, ii = numPages; i < ii; i++) {
+          for (let i = 0; i < numPages; i++) {
             if (pageIndexesToSkip?.has(i)) {
               continue;
             }
@@ -599,7 +584,8 @@ class WorkerMessageHandler {
         if (!Array.isArray(pageInfos)) {
           pageInfos = [pageInfos];
         }
-        let newDocumentId = 0;
+        let managers = null,
+          newDocumentId = 0;
         for (const pageInfo of pageInfos) {
           if (pageInfo.image) {
             continue;
@@ -614,6 +600,8 @@ class WorkerMessageHandler {
               password: pageInfo.password ?? null,
               evaluatorOptions: Object.assign({}, pdfManager.evaluatorOptions),
             });
+            (managers ??= []).push(manager);
+
             let recoveryMode = false;
             let isValid = true;
             while (true) {
@@ -649,15 +637,14 @@ class WorkerMessageHandler {
             }
             if (!isValid) {
               pageInfo.document = null;
-            }
-            const isPureXfa = await manager.ensureDoc("isPureXfa");
-            if (isPureXfa) {
+            } else if (await manager.ensureDoc("hasOnlyXfa")) {
               pageInfo.document = null;
               warn("extractPages does not support pure XFA documents.");
             } else {
               pageInfo.document = manager.pdfDocument;
             }
           } else {
+            pageInfo.document = null;
             warn("extractPages: invalid document.");
           }
         }
@@ -681,13 +668,64 @@ class WorkerMessageHandler {
           if (task) {
             finishWorkerTask(task);
           }
+          managers?.forEach(manager =>
+            manager.terminate(new AbortException("ExtractPages was finished."))
+          );
         }
       }
     );
 
+    // Import platform-rendered appearances before saving annotations.
+    async function generateAppearances({ annotationStorage, changes, xref }) {
+      const entries = [];
+      for (const [key, value] of annotationStorage) {
+        const entry = AnnotationFactory.getPrintData(value);
+        if (entry) {
+          entries.push({ key, ...entry });
+        }
+      }
+      if (entries.length === 0) {
+        return;
+      }
+
+      try {
+        // One PDF permits resources to be shared across pages.
+        // Only the print data crosses to the main thread: `key` and `matrix`
+        // are consumed here when the generated appearances are imported.
+        const buffer = await handler.sendWithPromise(
+          "PrintToPDF",
+          entries.map(({ data }) => ({ data }))
+        );
+        if (!buffer) {
+          return;
+        }
+        const appearances = await importPrintedAppearances({
+          buffer,
+          changes,
+          docId,
+          entries,
+          // BasePdfManager mutates and freezes these options.
+          evaluatorOptions: { ...pdfManager.evaluatorOptions },
+          handler,
+          xref,
+        });
+        for (const [key, ref] of appearances) {
+          annotationStorage.get(key).appearanceRef = ref;
+        }
+      } catch (reason) {
+        warn(`generateAppearances: "${reason}".`);
+      }
+    }
+
     handler.on(
       "SaveDocument",
-      async function ({ isPureXfa, numPages, annotationStorage, filename }) {
+      async function ({
+        isPureXfa,
+        numPages,
+        annotationStorage,
+        supportsPrintToPDF,
+        filename,
+      }) {
         const globalPromises = [
           pdfManager.requestLoadedStream(),
           pdfManager.ensureCatalog("acroForm"),
@@ -710,6 +748,17 @@ class WorkerMessageHandler {
           xref,
           _structTreeRoot,
         ] = await Promise.all(globalPromises);
+
+        if (
+          (typeof PDFJSDev === "undefined" ||
+            PDFJSDev.test("TESTING || MOZCENTRAL")) &&
+          !isPureXfa &&
+          supportsPrintToPDF &&
+          annotationStorage
+        ) {
+          await generateAppearances({ annotationStorage, changes, xref });
+        }
+
         const catalogRef = xref.trailer.getRaw("Root") || null;
         let structTreeRoot;
 
@@ -763,25 +812,25 @@ class WorkerMessageHandler {
           if (structTreeRoot === null) {
             // No structTreeRoot exists, so we need to create one.
             promises.push(
-              Promise.all(newAnnotationPromises).then(async () => {
-                await StructTreeRoot.createStructureTree({
+              Promise.all(newAnnotationPromises).then(() =>
+                StructTreeRoot.createStructureTree({
                   newAnnotationsByPage,
                   xref,
                   catalogRef,
                   pdfManager,
                   changes,
-                });
-              })
+                })
+              )
             );
           } else if (structTreeRoot) {
             promises.push(
-              Promise.all(newAnnotationPromises).then(async () => {
-                await structTreeRoot.updateStructureTree({
+              Promise.all(newAnnotationPromises).then(() =>
+                structTreeRoot.updateStructureTree({
                   newAnnotationsByPage,
                   pdfManager,
                   changes,
-                });
-              })
+                })
+              )
             );
           }
         }
@@ -890,17 +939,21 @@ class WorkerMessageHandler {
     handler.on(
       "GetOperatorList",
       function (
-        { pageId, pageIndex, intent, cacheKey, annotationStorage, modifiedIds },
+        {
+          pageId,
+          pageIndex,
+          pageProxyId,
+          intent,
+          cacheKey,
+          annotationStorage,
+          modifiedIds,
+        },
         sink
       ) {
         pdfManager.getPage(pageId).then(function (page) {
           const task = new WorkerTask(`GetOperatorList: page ${pageIndex}`);
           startWorkerTask(task);
 
-          // NOTE: Keep this condition in sync with the `info` helper function.
-          const start = verbosity >= VerbosityLevel.INFOS ? Date.now() : 0;
-
-          // Pre compile the pdf page and fetch the fonts/images.
           page
             .getOperatorList({
               handler,
@@ -911,14 +964,10 @@ class WorkerMessageHandler {
               annotationStorage,
               modifiedIds,
               pageIndex,
+              pageProxyId,
             })
             .then(
-              opListInfo => {
-                if (start) {
-                  info(
-                    `${task.name}; time=${Date.now() - start}ms, len=${opListInfo.length}`
-                  );
-                }
+              () => {
                 sink.close();
               },
               reason => {
@@ -945,9 +994,6 @@ class WorkerMessageHandler {
           const task = new WorkerTask("GetTextContent: page " + pageIndex);
           startWorkerTask(task);
 
-          // NOTE: Keep this condition in sync with the `info` helper function.
-          const start = verbosity >= VerbosityLevel.INFOS ? Date.now() : 0;
-
           page
             .extractTextContent({
               handler,
@@ -958,9 +1004,6 @@ class WorkerMessageHandler {
             })
             .then(
               () => {
-                if (start) {
-                  info(`${task.name}; time=${Date.now() - start}ms`);
-                }
                 sink.close();
               },
               reason => {
@@ -1010,15 +1053,27 @@ class WorkerMessageHandler {
       return pdfManager.cleanup(/* manuallyTriggered = */ true);
     });
 
+    handler.on("CleanupPage", async function ({ pageProxyId }) {
+      const globalImageCache =
+        await pdfManager.ensureCatalog("globalImageCache");
+      globalImageCache.cleanupPage(pageProxyId);
+    });
+
     handler.on("Terminate", async function () {
       terminated = true;
 
       const waitOn = [];
       if (pdfManager) {
-        pdfManager.terminate(new AbortException("Worker was terminated."));
+        // While `terminate` itself isn't asynchronous we need to allow some
+        // time for any pending `ChunkedStreamManager` request-Promises to be
+        // rejected *before* tearing down the document, since otherwise various
+        // API-methods may remain pending indefinitely. (Without this,
+        // the unit-test for issue 22051 hangs with Workers enabled.)
+        await pdfManager.terminate(
+          new AbortException("Worker was terminated.")
+        );
 
-        const cleanupPromise = pdfManager.cleanup();
-        waitOn.push(cleanupPromise);
+        waitOn.push(pdfManager.cleanup());
 
         pdfManager = null;
       } else {
@@ -1065,7 +1120,10 @@ class WorkerMessageHandler {
   static initializeFromPort(port) {
     const handler = new MessageHandler("worker", "main", port);
     this.setup(handler, port);
-    handler.send("ready", null);
+
+    const testObj = new Uint8Array();
+    // Ensure that we can use `postMessage` transfers.
+    handler.send("ready", testObj, [testObj.buffer]);
   }
 }
 

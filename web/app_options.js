@@ -63,7 +63,7 @@ const defaultOptions = new Map([
   [
     "allowedGlobalEvents",
     {
-      /** @type {Object} */
+      /** @type {object} */
       value: null,
       kind: OptionKind.BROWSER,
     },
@@ -87,7 +87,7 @@ const defaultOptions = new Map([
   [
     "localeProperties",
     {
-      /** @type {Object} */
+      /** @type {object} */
       value:
         typeof PDFJSDev === "undefined" || PDFJSDev.test("GENERIC")
           ? { lang: navigator.language || "en-US" }
@@ -656,6 +656,18 @@ const defaultOptions = new Map([
       kind: OptionKind.VIEWER,
     },
   ],
+  ...(typeof PDFJSDev !== "undefined" && PDFJSDev.test("MOZCENTRAL")
+    ? [
+        [
+          "rendererWorkerCount",
+          {
+            /** @type {number} */
+            value: 1,
+            kind: OptionKind.VIEWER + OptionKind.PREFERENCE,
+          },
+        ],
+      ]
+    : []),
   ...(typeof PDFJSDev === "undefined" || !PDFJSDev.test("MOZCENTRAL")
     ? [
         [
@@ -774,6 +786,14 @@ const defaultOptions = new Map([
     {
       /** @type {boolean} */
       value: false,
+      kind: OptionKind.API + OptionKind.PREFERENCE,
+    },
+  ],
+  [
+    "disableWorkerRendering",
+    {
+      /** @type {boolean} */
+      value: typeof PDFJSDev !== "undefined" && !PDFJSDev.test("TESTING"),
       kind: OptionKind.API + OptionKind.PREFERENCE,
     },
   ],
@@ -915,9 +935,34 @@ const defaultOptions = new Map([
 
   // Begin OptionKind.WORKER
   [
+    "rendererPorts",
+    {
+      /** @type {Array<Worker>} */
+      value:
+        typeof PDFJSDev !== "undefined" && PDFJSDev.test("MOZCENTRAL")
+          ? globalThis.pdfjsPreloadedRendererWorkers || []
+          : [],
+      kind: OptionKind.WORKER,
+    },
+  ],
+  [
+    "rendererSrc",
+    {
+      /** @type {string} */
+      value:
+        // eslint-disable-next-line no-nested-ternary
+        typeof PDFJSDev === "undefined"
+          ? "../src/pdf.renderer.js"
+          : PDFJSDev.test("MOZCENTRAL")
+            ? "resource://pdf.js/build/pdf.renderer.mjs"
+            : "../build/pdf.renderer.mjs",
+      kind: OptionKind.WORKER,
+    },
+  ],
+  [
     "workerPort",
     {
-      /** @type {Object} */
+      /** @type {object} */
       value:
         typeof PDFJSDev !== "undefined" && PDFJSDev.test("MOZCENTRAL")
           ? globalThis.pdfjsPreloadedWorker || null

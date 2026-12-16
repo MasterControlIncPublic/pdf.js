@@ -18,9 +18,17 @@
  */
 
 import {
+  browserCloseTimeout,
+  browserTimeout,
+  killBrowser,
+  startBrowser,
+} from "../test.mjs";
+import {
   closePages,
   closeSinglePage,
   firstPageOnTop,
+  getRect,
+  getSelector,
   getSpanRectFromText,
   kbSelectAll,
   loadAndWait,
@@ -28,7 +36,6 @@ import {
   waitForEvent,
 } from "./test_utils.mjs";
 import { MathClamp } from "../../src/shared/math_clamp.js";
-import { startBrowser } from "../test.mjs";
 
 /**
  * @typedef Point
@@ -58,9 +65,13 @@ const describeFirefoxOnly = global.integrationSessions.some(
   ? describe
   : xdescribe;
 
-// Dedicated browser setup can exceed Jasmine's 30-second default. Keep this
-// above `startBrowser`'s protocol timeout so protocol errors surface first.
-const BROWSER_HOOK_TIMEOUT = 60000;
+// Allow one protocol timeout, the close fallback, and a 10-second margin.
+const DEDICATED_BROWSER_TIMEOUT =
+  (browserTimeout + browserCloseTimeout + 10) * 1000;
+
+function dedicatedBrowserTest(description, test) {
+  it(description, test, DEDICATED_BROWSER_TIMEOUT);
+}
 
 /**
  * @param {Browser} [browser]
@@ -72,7 +83,7 @@ async function closeDedicatedBrowser(browser, page) {
       await closeSinglePage(page);
     }
   } finally {
-    await browser?.close();
+    await killBrowser(browser);
   }
 }
 
@@ -170,7 +181,6 @@ describe("Text layer", () => {
 
     /**
      * Pick a point outside the page while remaining inside the viewer.
-     *
      * @param {Rect} page
      *   Page rectangle.
      * @param {Rect} viewer
@@ -223,7 +233,6 @@ describe("Text layer", () => {
 
     /**
      * Get current selection.
-     *
      * @param {Page} page
      * @returns {Promise<string>}
      */
@@ -235,7 +244,6 @@ describe("Text layer", () => {
 
     /**
      * Check if the draw layer contains a non-empty selection.
-     *
      * @param {Page} page
      * @returns {Promise<boolean>}
      */
@@ -255,7 +263,6 @@ describe("Text layer", () => {
 
     /**
      * Get the first non-empty text span on a page.
-     *
      * @param {Page} page
      * @param {number} pageNumber
      * @returns {Promise<SpanInfo | null>}
@@ -281,7 +288,6 @@ describe("Text layer", () => {
 
     /**
      * Get the last non-empty text span on a page.
-     *
      * @param {Page} page
      * @param {number} pageNumber
      * @returns {Promise<SpanInfo | null>}
@@ -310,43 +316,41 @@ describe("Text layer", () => {
       jasmine.addAsyncMatchers({
         // Check that a page has a selection containing the given text, with
         // some tolerance for extra characters before/after.
-        toHaveRoughlySelected({ pp }) {
-          return {
-            async compare(page, expected) {
-              const TOLERANCE = 10;
-              const actual = await getSelectionText(page);
+        toHaveRoughlySelected: ({ pp }) => ({
+          async compare(page, expected) {
+            const TOLERANCE = 10;
+            const actual = await getSelectionText(page);
 
-              let start, end;
-              if (expected instanceof RegExp) {
-                const match = expected.exec(actual);
-                start = -1;
-                if (match) {
-                  start = match.index;
-                  end = start + match[0].length;
-                }
-              } else {
-                start = actual.indexOf(expected);
-                if (start !== -1) {
-                  end = start + expected.length;
-                }
+            let start, end;
+            if (expected instanceof RegExp) {
+              const match = expected.exec(actual);
+              start = -1;
+              if (match) {
+                start = match.index;
+                end = start + match[0].length;
               }
+            } else {
+              start = actual.indexOf(expected);
+              if (start !== -1) {
+                end = start + expected.length;
+              }
+            }
 
-              const pass =
-                start !== -1 &&
-                start < TOLERANCE &&
-                end > actual.length - TOLERANCE;
+            const pass =
+              start !== -1 &&
+              start < TOLERANCE &&
+              end > actual.length - TOLERANCE;
 
-              return {
-                pass,
-                message: `Expected ${pp(
-                  actual.length > 200
-                    ? actual.slice(0, 100) + "[...]" + actual.slice(-100)
-                    : actual
-                )} to ${pass ? "not " : ""}roughly match ${pp(expected)}.`,
-              };
-            },
-          };
-        },
+            return {
+              pass,
+              message: `Expected ${pp(
+                actual.length > 200
+                  ? actual.slice(0, 100) + "[...]" + actual.slice(-100)
+                  : actual
+              )} to ${pass ? "not " : ""}roughly match ${pp(expected)}.`,
+            };
+          },
+        }),
       });
     });
 
@@ -969,6 +973,47 @@ describe("Text layer", () => {
         });
       });
 
+      describe("when clicking a form field after clicking on the text", () => {
+        let pages;
+
+        beforeEach(async () => {
+          pages = await loadAndWait(
+            "annotation-text-widget.pdf",
+            `.page[data-page-number = "1"] .endOfContent`
+          );
+        });
+
+        afterEach(async () => {
+          await closePages(pages);
+        });
+
+        it("focuses the field with a single click", async () => {
+          await Promise.all(
+            pages.map(async ([, page]) => {
+              const fieldSelector = getSelector("61R");
+              const [textPosition, fieldPosition] = await Promise.all([
+                getSpanRectFromText(
+                  page,
+                  1,
+                  "Single line, unlimited length"
+                ).then(middlePosition),
+                getRect(page, fieldSelector).then(middlePosition),
+              ]);
+
+              // With no delay, selectionchange can arrive after pointerup.
+              await waitForEvent({
+                page,
+                eventName: "selectionchange",
+                action: () => page.mouse.click(textPosition.x, textPosition.y),
+              });
+
+              await page.mouse.click(fieldPosition.x, fieldPosition.y);
+              await page.waitForSelector(`${fieldSelector}:focus`);
+            })
+          );
+        });
+      });
+
       describe("when selecting text with find highlights active", () => {
         let pages;
 
@@ -1290,13 +1335,13 @@ describe("Text layer", () => {
           `.page[data-page-number = "1"] .endOfContent`,
           { timeout: 0 }
         );
-      }, BROWSER_HOOK_TIMEOUT);
+      }, DEDICATED_BROWSER_TIMEOUT);
 
       afterEach(async () => {
         await closeDedicatedBrowser(browser, page);
-      }, BROWSER_HOOK_TIMEOUT);
+      }, DEDICATED_BROWSER_TIMEOUT);
 
-      it("doesn't jump when moving selection", async () => {
+      dedicatedBrowserTest("doesn't jump when moving selection", async () => {
         const [initialStart, initialEnd, finalEnd] = await Promise.all([
           getSpanRectFromText(
             page,
@@ -1363,7 +1408,6 @@ describe("Text layer", () => {
       /**
        * Return the set of page numbers that have a non-empty selection
        * overlay path in their draw layer.
-       *
        * @param {Page} page
        * @returns {Promise<Array<number>>}
        */
@@ -1514,13 +1558,13 @@ describe("Text layer", () => {
         `.page[data-page-number = "1"] .endOfContent`,
         { timeout: 0 }
       );
-    }, BROWSER_HOOK_TIMEOUT);
+    }, DEDICATED_BROWSER_TIMEOUT);
 
     afterEach(async () => {
       await closeDedicatedBrowser(browser, page);
-    }, BROWSER_HOOK_TIMEOUT);
+    }, DEDICATED_BROWSER_TIMEOUT);
 
-    it("renders spans with the right size", async () => {
+    dedicatedBrowserTest("renders spans with the right size", async () => {
       const rect = await getSpanRectFromText(
         page,
         1,

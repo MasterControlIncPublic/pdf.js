@@ -171,7 +171,6 @@ class Catalog {
    * The id is registered here rather than parsed from a public string prefix in
    * `attachmentContent`, since catalog attachment names can be arbitrary PDF
    * strings and may otherwise collide with annotation-local ids.
-   *
    * @param {Ref} ref
    *   File-spec or embedded-file stream reference.
    * @param {boolean} [isSound]
@@ -229,11 +228,7 @@ class Catalog {
    */
   get needsRendering() {
     const needsRendering = this.#catDict.get("NeedsRendering");
-    return shadow(
-      this,
-      "needsRendering",
-      typeof needsRendering === "boolean" ? needsRendering : false
-    );
+    return shadow(this, "needsRendering", needsRendering === true);
   }
 
   get collection() {
@@ -331,7 +326,7 @@ class Catalog {
 
     for (const key of ["Marked", "UserProperties", "Suspects"]) {
       const val = obj.get(key);
-      markInfo.set(key, typeof val === "boolean" ? val : false);
+      markInfo.set(key, val === true);
     }
     return markInfo;
   }
@@ -674,10 +669,9 @@ class Catalog {
         return null;
       }
       const nestedOrder = parseOrder(value.slice(1), nestedLevels);
-      if (!nestedOrder?.length) {
-        return null;
-      }
-      return { name: stringToPDFString(nestedName), order: nestedOrder };
+      return !nestedOrder?.length
+        ? null
+        : { name: stringToPDFString(nestedName), order: nestedOrder };
     }
 
     function parseRBGroups(rbGroups) {
@@ -1123,7 +1117,6 @@ class Catalog {
 
   /**
    * Get attachments.
-   *
    * @returns {Map<string, CatalogAttachment> | null}
    *   Attachments.
    */
@@ -1165,7 +1158,6 @@ class Catalog {
 
   /**
    * Get content for an attachment.
-   *
    * @param {string} id
    *   Unique attachment identifier (required).
    * @returns {CatalogAttachmentContent}
@@ -1187,10 +1179,9 @@ class Catalog {
       const target = this.xref.fetch(ref);
       if (target instanceof BaseStream) {
         const content = FileSpec.readStreamContent(target);
-        if (this.#soundAttachmentIds.has(id)) {
-          return soundStreamToWav(target, content) ?? content;
-        }
-        return content;
+        return this.#soundAttachmentIds.has(id)
+          ? (soundStreamToWav(target, content) ?? content)
+          : content;
       }
       return target instanceof Dict ? FileSpec.readContent(target) : null;
     }
@@ -1531,7 +1522,10 @@ class Catalog {
           obj = await xref.fetchAsync(kidObj);
         } catch (ex) {
           addPageError(ex);
-          break;
+          // Only skip the broken kid, since otherwise all remaining pages
+          // would become inaccessible (fixes issue22011.pdf).
+          queueItem.posInKids++;
+          continue;
         }
       } else {
         // Prevent errors in corrupt PDF documents that violate the
@@ -1680,9 +1674,9 @@ class Catalog {
   }
 
   /**
-   * @typedef {Object} ParseDestDictionaryParameters
+   * @typedef {object} ParseDestDictionaryParameters
    * @property {Dict} destDict - The dictionary containing the destination.
-   * @property {Object} resultObj - The object where the parsed destination
+   * @property {object} resultObj - The object where the parsed destination
    *   properties will be placed.
    * @property {string} [docBaseUrl] - The document base URL that is used when
    *   attempting to recover valid absolute URLs from relative ones.
@@ -1771,10 +1765,10 @@ class Catalog {
           break;
         }
         const parentDict = xref.fetch(parentRaw);
-        if (!(parentDict instanceof Dict)) {
-          break;
-        }
-        if (isName(parentDict.get("Type"), "StructTreeRoot")) {
+        if (
+          !(parentDict instanceof Dict) ||
+          isName(parentDict.get("Type"), "StructTreeRoot")
+        ) {
           break;
         }
         const pg = parentDict.getRaw("Pg");
@@ -1972,7 +1966,7 @@ class Catalog {
           }
           resultObj.setOCGState = {
             state: stateArr,
-            preserveRB: typeof preserveRB === "boolean" ? preserveRB : true,
+            preserveRB: preserveRB !== false,
           };
           break;
 

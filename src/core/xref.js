@@ -358,10 +358,12 @@ class XRef {
       if (!Number.isInteger(first) || !Number.isInteger(n)) {
         throw new FormatError(`Invalid XRef range fields: ${first}, ${n}`);
       }
+      // Each entry must consume a byte to bound the loop by the stream length.
       if (
-        !Number.isInteger(typeFieldWidth) ||
-        !Number.isInteger(offsetFieldWidth) ||
-        !Number.isInteger(generationFieldWidth)
+        ![typeFieldWidth, offsetFieldWidth, generationFieldWidth].every(
+          width => Number.isInteger(width) && width >= 0
+        ) ||
+        typeFieldWidth + offsetFieldWidth + generationFieldWidth === 0
       ) {
         throw new FormatError(
           `Invalid XRef entry fields length: ${first}, ${n}`
@@ -390,7 +392,8 @@ class XRef {
           if (offsetByte === -1) {
             throw new FormatError("Invalid XRef byteWidths 'offset'.");
           }
-          offset = (offset << 8) | offsetByte;
+          // Not using bitwise operations, since offsets can exceed 2^31 bytes.
+          offset = offset * 256 + offsetByte;
         }
         for (let j = 0; j < generationFieldWidth; ++j) {
           const generationByte = stream.getByte();
@@ -805,6 +808,12 @@ class XRef {
         if (e instanceof MissingDataException) {
           throw e;
         }
+        // Don't let the state of a corrupt XRef table/stream, which is only
+        // kept to be able to resume parsing after a `MissingDataException`,
+        // be used when parsing the next one.
+        delete this._tableState;
+        delete this.streamState;
+
         this.#xrefSectionsComplete = false;
         info("(while reading XRef): " + e);
       }

@@ -14,11 +14,13 @@
  */
 
 import {
+  AbortException,
   AnnotationEditorType,
   AnnotationMode,
   AnnotationType,
   bytesToString,
   DrawOPS,
+  FeatureTest,
   ImageKind,
   InvalidPDFException,
   isNodeJS,
@@ -39,11 +41,6 @@ import {
   TestPdfsServer,
 } from "./test_utils.js";
 import {
-  fetchData as fetchDataDOM,
-  RenderingCancelledException,
-  StatTimer,
-} from "../../src/display/display_utils.js";
-import {
   getDocument,
   PDFDataRangeTransport,
   PDFDocumentLoadingTask,
@@ -52,12 +49,20 @@ import {
   PDFWorker,
   RenderTask,
 } from "../../src/display/api.js";
+import { isSameOrigin, StatTimer } from "../../src/display/api_utils.js";
+import { Lexer, Parser } from "../../src/core/parser.js";
 import { AutoPrintRegExp } from "../../web/ui_utils.js";
+import { CipherTransformFactory } from "../../src/core/crypto.js";
+import { fetchData as fetchDataDOM } from "../../src/display/dom_utils.js";
 import { GlobalImageCache } from "../../src/core/image_utils.js";
 import { GlobalWorkerOptions } from "../../src/display/worker_options.js";
+import { MessageHandler } from "../../src/shared/message_handler.js";
 import { Metadata } from "../../src/display/metadata.js";
 import { PageViewport } from "../../src/display/page_viewport.js";
+import { RenderingCancelledException } from "../../src/display/display_utils.js";
+import { StringStream } from "../../src/core/stream.js";
 
+const RENDERER_SRC = "../../build/generic/build/pdf.renderer.mjs";
 const WORKER_SRC = "../../build/generic/build/pdf.worker.mjs";
 
 describe("api", function () {
@@ -103,7 +108,7 @@ describe("api", function () {
     return count;
   }
 
-  function assemblePdf(objects) {
+  function assemblePdf(objects, trailerEntries = "") {
     let pdf = "%PDF-1.7\n";
     const offsets = [];
     for (const obj of objects) {
@@ -117,7 +122,7 @@ describe("api", function () {
       pdf += `${offset.toString().padStart(10, "0")} 00000 n \n`;
     }
     pdf +=
-      `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n` +
+      `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R ${trailerEntries}>>\n` +
       `startxref\n${xrefOffset}\n%%EOF\n`;
     return stringToBytes(pdf);
   }
@@ -139,6 +144,51 @@ describe("api", function () {
         "FF0000>"
       ),
       streamObject(5, "", "q 10 0 0 10 0 0 cm /Im0 Do Q"),
+    ]);
+  }
+
+  function buildGeneratedAppearancePdf(pageContents = null) {
+    pageContents ??= [
+      [
+        "/NonStruct <</MCID 0>> BDC",
+        "/Artifact BMC",
+        "/Span MP",
+        "/Span <</ActualText (source)>> DP",
+        "q",
+        "1 0 0 -1 0 44 cm",
+        "0 4 40 20 re W n",
+        "BT /F1 10 Tf 1 0 0 -1 2 22 Tm (Generated appearance) Tj ET",
+        "BT /F1 10 Tf [(Array) 0.123456789012345 (operand)] TJ ET",
+        "Q",
+        "EMC",
+        "EMC",
+      ].join("\n"),
+    ];
+    const kids = pageContents.map((_, i) => `${2 * i + 4} 0 R`).join(" ");
+    const objects = [
+      "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+      `2 0 obj\n<< /Type /Pages /Kids [${kids}] ` +
+        `/Count ${pageContents.length} >>\nendobj\n`,
+      // Share one font object across all pages.
+      "3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ];
+    for (const [i, content] of pageContents.entries()) {
+      objects.push(
+        `${2 * i + 4} 0 obj\n<< /Type /Page /Parent 2 0 R ` +
+          "/MediaBox [0 0 72 72] /Resources << /Font << /F1 3 0 R >> >> " +
+          `/Contents ${2 * i + 5} 0 R >>\nendobj\n`,
+        `${2 * i + 5} 0 obj\n<< /Length ${content.length} >>\n` +
+          `stream\n${content}\nendstream\nendobj\n`
+      );
+    }
+    return assemblePdf(objects);
+  }
+
+  function buildEmptyPagePdf() {
+    return assemblePdf([
+      "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+      "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+      "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>\nendobj\n",
     ]);
   }
 
@@ -752,6 +802,19 @@ describe("api", function () {
       await loadingTask.destroy();
     });
 
+    it("creates pdf doc from PDF file where an invalid XRef stream precedes a valid one", async function () {
+      const loadingTask = getDocument(buildGetDocumentParams("issue22370.pdf"));
+      expect(loadingTask).toBeInstanceOf(PDFDocumentLoadingTask);
+
+      const pdfDocument = await loadingTask.promise;
+      expect(pdfDocument.numPages).toEqual(1);
+
+      const page = await pdfDocument.getPage(1);
+      expect(page).toBeInstanceOf(PDFPageProxy);
+
+      await loadingTask.destroy();
+    });
+
     it("creates pdf doc from PDF file with inaccessible /Pages tree", async function () {
       const loadingTask = getDocument(
         buildGetDocumentParams("poppler-395-0-fuzzed.pdf")
@@ -938,6 +1001,27 @@ describe("api", function () {
       await Promise.all([loadingTask1.destroy(), loadingTask2.destroy()]);
     });
 
+    it("creates pdf doc from PDF file with bad /Page dictionary", async function () {
+      const loadingTask = getDocument(buildGetDocumentParams("issue22011.pdf"));
+      expect(loadingTask).toBeInstanceOf(PDFDocumentLoadingTask);
+
+      const pdfDocument = await loadingTask.promise;
+      expect(pdfDocument.numPages).toEqual(57);
+
+      await expectAsync(pdfDocument.getPage(40)).toBeRejectedWithError(
+        UnknownErrorException,
+        "Illegal character: 41"
+      );
+
+      const page = await pdfDocument.getPage(41);
+      expect(page).toBeInstanceOf(PDFPageProxy);
+
+      const { items } = await page.getTextContent();
+      expect(items[0].str).toEqual("Page 41 of 57");
+
+      await loadingTask.destroy();
+    });
+
     it("creates pdf doc from PDF file with bad /Resources entry", async function () {
       const loadingTask = getDocument(buildGetDocumentParams("issue15150.pdf"));
       expect(loadingTask).toBeInstanceOf(PDFDocumentLoadingTask);
@@ -1050,6 +1134,236 @@ describe("api", function () {
 
       await loadingTask.destroy();
     });
+
+    describe("Renderer worker startup", function () {
+      let gateId = 0;
+
+      const importScript = src =>
+        `await import("${new URL(src, window.location).href}");`;
+
+      // Run `body` only after `open()`.
+      function getDocumentWithGatedRenderer(body, filename = basicApiFileName) {
+        const name = `pdfjs-renderer-gate-${gateId++}`;
+        const channel = new BroadcastChannel(name);
+        const waiting = new Promise(resolve => {
+          channel.onmessage = resolve;
+        });
+        const src = URL.createObjectURL(
+          new Blob(
+            [
+              `const channel = new BroadcastChannel("${name}");
+              const opened = new Promise(resolve => {
+                channel.onmessage = resolve;
+              });
+              channel.postMessage("waiting");
+              await opened;
+              channel.close();
+              ${body}`,
+            ],
+            { type: "text/javascript" }
+          )
+        );
+        const { rendererSrc } = GlobalWorkerOptions;
+        GlobalWorkerOptions.rendererSrc = src;
+        try {
+          const loadingTask = getDocument(buildGetDocumentParams(filename));
+          return {
+            loadingTask,
+            waiting,
+            open() {
+              channel.postMessage("open");
+            },
+            async destroy() {
+              await loadingTask.destroy();
+              channel.close();
+              URL.revokeObjectURL(src);
+            },
+          };
+        } finally {
+          GlobalWorkerOptions.rendererSrc = rendererSrc;
+        }
+      }
+
+      async function startRendering(loadingTask, { loadFonts = true } = {}) {
+        const pdfDoc = await loadingTask.promise;
+        const pdfPage = await pdfDoc.getPage(1);
+        const viewport = pdfPage.getViewport({ scale: 0.5 });
+        const { canvasFactory } = pdfDoc;
+
+        if (loadFonts) {
+          // Load and clear font data before renderer startup.
+          const { context } = canvasFactory.create(
+            viewport.width,
+            viewport.height
+          );
+          await pdfPage.render({ canvasContext: context, viewport }).promise;
+        }
+        const { canvas, context } = canvasFactory.create(
+          viewport.width,
+          viewport.height
+        );
+        const renderTask = pdfPage.render({ canvas, viewport });
+        return { pdfDoc, pdfPage, viewport, canvas, context, renderTask };
+      }
+
+      function getPixels(context) {
+        const { width, height } = context.canvas;
+        return new Uint32Array(
+          context.getImageData(0, 0, width, height).data.buffer
+        );
+      }
+
+      // Compare pixels with a renderer ready before rendering.
+      async function countDiffsWithReadyRenderer(context, filename) {
+        const loadingTask = getDocument(buildGetDocumentParams(filename));
+        await loadingTask._rendererWorker.promise;
+        const expected = await startRendering(loadingTask, {
+          loadFonts: false,
+        });
+        await expected.renderTask.promise;
+        expect(expected.renderTask.isWorkerRendering).toBeTrue();
+
+        const expectedPixels = getPixels(expected.context);
+        const numDiffs = getPixels(context).filter(
+          (pixel, i) => pixel !== expectedPixels[i]
+        ).length;
+        await loadingTask.destroy();
+        return numDiffs;
+      }
+
+      function hasText(context) {
+        const { data } = context.getImageData(
+          0,
+          0,
+          context.canvas.width,
+          context.canvas.height
+        );
+        for (let i = 0, ii = data.length; i < ii; i += 4) {
+          if (data[i] < 0x80 && data[i + 3] === 0xff) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      it("loads the document before the renderer worker is ready", async function () {
+        if (isNodeJS) {
+          pending("Worker rendering is not supported in Node.js.");
+        }
+        const gate = getDocumentWithGatedRenderer(
+          importScript(GlobalWorkerOptions.rendererSrc)
+        );
+        await gate.waiting;
+
+        const { pdfDoc, renderTask, context } = await startRendering(
+          gate.loadingTask
+        );
+        const { rendererWorker } = pdfDoc._transport;
+        expect(rendererWorker.messageHandler).toBeNull();
+        expect(renderTask.isWorkerRendering).toBeTrue();
+
+        gate.open();
+        await renderTask.promise;
+
+        expect(rendererWorker.messageHandler).not.toBeNull();
+        expect(renderTask.isWorkerRendering).toBeTrue();
+        expect(
+          await countDiffsWithReadyRenderer(context, basicApiFileName)
+        ).toEqual(0);
+
+        await gate.destroy();
+      });
+
+      it("cancels and cleans up before the renderer worker is ready", async function () {
+        if (isNodeJS) {
+          pending("Worker rendering is not supported in Node.js.");
+        }
+        const filename = "cmykjpeg.pdf";
+        const gate = getDocumentWithGatedRenderer(
+          importScript(GlobalWorkerOptions.rendererSrc),
+          filename
+        );
+        await gate.waiting;
+
+        const {
+          pdfPage,
+          viewport,
+          canvas,
+          context,
+          renderTask: cancelledTask,
+        } = await startRendering(gate.loadingTask);
+        // Yield before canceling the pending render.
+        await new Promise(resolve => {
+          setTimeout(resolve, 0);
+        });
+        cancelledTask.cancel();
+        await expectAsync(cancelledTask.promise).toBeRejectedWithError(
+          RenderingCancelledException
+        );
+
+        // Queue cleanup before requesting the image again.
+        expect(pdfPage.cleanup()).toBeTrue();
+        await pdfPage.getOperatorList();
+
+        spyOn(MessageHandler.prototype, "sendWithPromise").and.callThrough();
+        const renderTask = pdfPage.render({ canvas, viewport });
+        gate.open();
+        await renderTask.promise;
+
+        expect(renderTask.isWorkerRendering).toBeTrue();
+        const initializeCalls = MessageHandler.prototype.sendWithPromise.calls
+          .allArgs()
+          .filter(([action]) => action === "InitializeGraphics");
+        expect(initializeCalls.length).toEqual(1);
+        expect(await countDiffsWithReadyRenderer(context, filename)).toEqual(0);
+
+        await gate.destroy();
+      });
+
+      it("renders on the main thread if the renderer worker fails after loading", async function () {
+        if (isNodeJS) {
+          pending("Worker rendering is not supported in Node.js.");
+        }
+        // Fail the renderer handshake with the core worker.
+        const gate = getDocumentWithGatedRenderer(
+          importScript(GlobalWorkerOptions.workerSrc)
+        );
+        await gate.waiting;
+
+        const { pdfDoc, renderTask, context } = await startRendering(
+          gate.loadingTask
+        );
+        const { rendererWorker } = pdfDoc._transport;
+
+        gate.open();
+        await expectAsync(rendererWorker.promise).toBeRejected();
+        await renderTask.promise;
+
+        expect(rendererWorker.destroyed).toBeTrue();
+        expect(renderTask.isWorkerRendering).toBeFalse();
+        expect(hasText(context)).toBeTrue();
+
+        await gate.destroy();
+      });
+
+      it("destroys the document before the renderer worker is ready", async function () {
+        if (isNodeJS) {
+          pending("Worker rendering is not supported in Node.js.");
+        }
+        const gate = getDocumentWithGatedRenderer("");
+        await gate.waiting;
+
+        const { pdfDoc, renderTask } = await startRendering(gate.loadingTask);
+        const { rendererWorker } = pdfDoc._transport;
+
+        await gate.destroy();
+
+        await expectAsync(rendererWorker.promise).toBeRejectedWithError(
+          /Worker was destroyed/
+        );
+        await expectAsync(renderTask.promise).toBeRejected();
+      });
+    });
   });
 
   describe("PDFWorker", function () {
@@ -1108,7 +1422,8 @@ describe("api", function () {
         const docWorker = loadingTask._worker;
         expect(!!docWorker).toBeFalse();
         // checking is the same port is used in the MessageHandler
-        const messageHandlerPort = loadingTask._transport.messageHandler.comObj;
+        const messageHandlerPort =
+          loadingTask._transport.messageHandler._comObj;
         expect(messageHandlerPort === worker.port).toBeTrue();
       });
 
@@ -1142,11 +1457,7 @@ describe("api", function () {
     });
 
     it("gets current workerSrc", function () {
-      if (isNodeJS) {
-        pending("Worker is not supported in Node.js.");
-      }
-
-      const workerSrc = PDFWorker.workerSrc;
+      const { workerSrc } = PDFWorker;
       expect(typeof workerSrc).toEqual("string");
       expect(workerSrc).toEqual(GlobalWorkerOptions.workerSrc);
     });
@@ -1154,21 +1465,21 @@ describe("api", function () {
     describe("isSameOrigin", function () {
       it("handles invalid base URLs", function () {
         // The base URL is not valid.
-        expect(PDFWorker._isSameOrigin("/foo", "/bar")).toBeFalse();
+        expect(isSameOrigin("/foo", "/bar")).toBeFalse();
 
         // The base URL has no origin.
-        expect(PDFWorker._isSameOrigin("blob:foo", "/bar")).toBeFalse();
+        expect(isSameOrigin("blob:foo", "/bar")).toBeFalse();
       });
 
       it("correctly checks if the origin of both URLs matches", function () {
         expect(
-          PDFWorker._isSameOrigin(
+          isSameOrigin(
             "https://www.mozilla.org/foo",
             "https://www.mozilla.org/bar"
           )
         ).toBeTrue();
         expect(
-          PDFWorker._isSameOrigin(
+          isSameOrigin(
             "https://www.mozilla.org/foo",
             "https://www.example.com/bar"
           )
@@ -1178,15 +1489,31 @@ describe("api", function () {
   });
 
   describe("GlobalWorkerOptions", function () {
-    let savedGlobalWorkerPort;
+    let savedGlobalWorkerPort, savedGlobalRendererPorts;
 
     beforeAll(function () {
       savedGlobalWorkerPort = GlobalWorkerOptions.workerPort;
+      savedGlobalRendererPorts = GlobalWorkerOptions.rendererPorts;
     });
 
     afterAll(function () {
       GlobalWorkerOptions.workerPort = savedGlobalWorkerPort;
+      GlobalWorkerOptions.rendererPorts = savedGlobalRendererPorts;
     });
+
+    async function renderFirstPage(pdfDoc) {
+      const page = await pdfDoc.getPage(1);
+      const viewport = page.getViewport({ scale: 0.5 });
+      const { canvasFactory } = pdfDoc;
+      const canvasAndCtx = canvasFactory.create(
+        viewport.width,
+        viewport.height
+      );
+      const renderTask = page.render({ canvas: canvasAndCtx.canvas, viewport });
+      await renderTask.promise;
+      canvasFactory.destroy(canvasAndCtx);
+      return renderTask.isWorkerRendering;
+    }
 
     it("use global `workerPort` with multiple, sequential, documents", async function () {
       if (isNodeJS) {
@@ -1260,6 +1587,166 @@ describe("api", function () {
         await destroyPromise;
       }
     );
+
+    it("use global `rendererPorts` with multiple, sequential, documents", async function () {
+      if (isNodeJS) {
+        pending("Worker is not supported in Node.js.");
+      }
+      const rendererPort = new Worker(new URL(RENDERER_SRC, window.location), {
+        type: "module",
+      });
+      GlobalWorkerOptions.rendererPorts = [rendererPort];
+
+      for (const params of [
+        basicApiGetDocumentParams,
+        tracemonkeyGetDocumentParams,
+      ]) {
+        const loadingTask = getDocument(params);
+        const pdfDoc = await loadingTask.promise;
+        expect(loadingTask._rendererWorker.port).toBe(rendererPort);
+        expect(await renderFirstPage(pdfDoc)).toBeTrue();
+        await loadingTask.destroy();
+      }
+
+      GlobalWorkerOptions.rendererPorts = [];
+      rendererPort.terminate();
+    });
+
+    it("use global `rendererPorts` with multiple, parallel, documents", async function () {
+      if (isNodeJS) {
+        pending("Worker is not supported in Node.js.");
+      }
+      const rendererPorts = Array.from(
+        { length: 2 },
+        () =>
+          new Worker(new URL(RENDERER_SRC, window.location), { type: "module" })
+      );
+      GlobalWorkerOptions.rendererPorts = rendererPorts;
+
+      const loadingTasks = [
+        basicApiGetDocumentParams,
+        tracemonkeyGetDocumentParams,
+        basicApiGetDocumentParams,
+      ].map(params => getDocument(params));
+      expect(loadingTasks[0]._rendererWorker.port).toBe(rendererPorts[0]);
+      expect(loadingTasks[1]._rendererWorker.port).toBe(rendererPorts[1]);
+      // Both supplied workers are busy.
+      expect(loadingTasks[2]._rendererWorker.port).toBeNull();
+
+      const pdfDocs = await Promise.all(loadingTasks.map(task => task.promise));
+      const workerRendering = await Promise.all(pdfDocs.map(renderFirstPage));
+      expect(workerRendering).toEqual([true, true, true]);
+
+      await Promise.all(loadingTasks.map(task => task.destroy()));
+      GlobalWorkerOptions.rendererPorts = [];
+      for (const rendererPort of rendererPorts) {
+        rendererPort.terminate();
+      }
+    });
+
+    it("use global `rendererPorts` and acknowledge the disconnection", async function () {
+      if (isNodeJS) {
+        pending("Worker is not supported in Node.js.");
+      }
+      const rendererPort = new Worker(new URL(RENDERER_SRC, window.location), {
+        type: "module",
+      });
+      GlobalWorkerOptions.rendererPorts = [rendererPort];
+
+      const loadingTask = getDocument(basicApiGetDocumentParams);
+      const pdfDoc = await loadingTask.promise;
+      expect(await renderFirstPage(pdfDoc)).toBeTrue();
+
+      const { promise, resolve } = Promise.withResolvers();
+      rendererPort.addEventListener("message", ({ data }) => {
+        if (data?.action === "Disconnected") {
+          resolve();
+        }
+      });
+      await loadingTask.destroy();
+      await promise;
+
+      GlobalWorkerOptions.rendererPorts = [];
+      rendererPort.terminate();
+    });
+
+    it("avoid using a global `rendererPorts` worker which failed to load", async function () {
+      if (isNodeJS) {
+        pending("Worker is not supported in Node.js.");
+      }
+      const brokenSrc = URL.createObjectURL(
+        new Blob(["throw new Error('Broken renderer');"], {
+          type: "text/javascript",
+        })
+      );
+      const brokenPort = new Worker(brokenSrc, { type: "module" });
+      // Suppress the expected startup error.
+      brokenPort.addEventListener("error", evt => evt.preventDefault());
+      GlobalWorkerOptions.rendererPorts = [brokenPort];
+
+      const loadingTask1 = getDocument(basicApiGetDocumentParams);
+      const pdfDoc1 = await loadingTask1.promise;
+      const rendererWorker1 = loadingTask1._rendererWorker;
+      await expectAsync(rendererWorker1.promise).toBeRejectedWithError(
+        /Broken renderer/
+      );
+      expect(rendererWorker1.destroyed).toBeTrue();
+      expect(await renderFirstPage(pdfDoc1)).toBeFalse();
+      await loadingTask1.destroy();
+
+      const loadingTask2 = getDocument(basicApiGetDocumentParams);
+      const pdfDoc2 = await loadingTask2.promise;
+      expect(loadingTask2._rendererWorker.port).toBeNull();
+      expect(await renderFirstPage(pdfDoc2)).toBeTrue();
+      await loadingTask2.destroy();
+
+      GlobalWorkerOptions.rendererPorts = [];
+      brokenPort.terminate();
+      URL.revokeObjectURL(brokenSrc);
+    });
+
+    it("stop waiting for a global `rendererPorts` worker which failed before being used", async function () {
+      if (isNodeJS) {
+        pending("Worker is not supported in Node.js.");
+      }
+      const brokenSrc = URL.createObjectURL(
+        new Blob(["throw new Error('Broken renderer');"], {
+          type: "text/javascript",
+        })
+      );
+      const brokenPort = new Worker(brokenSrc, { type: "module" });
+      await new Promise(resolve => {
+        brokenPort.addEventListener("error", evt => {
+          evt.preventDefault();
+          resolve();
+        });
+      });
+      GlobalWorkerOptions.rendererPorts = [brokenPort];
+
+      jasmine.clock().install();
+      const loadingTask1 = getDocument(basicApiGetDocumentParams);
+      // Expire the connection timeout.
+      jasmine.clock().tick(60000);
+      jasmine.clock().uninstall();
+
+      const pdfDoc1 = await loadingTask1.promise;
+      const rendererWorker1 = loadingTask1._rendererWorker;
+      await expectAsync(rendererWorker1.promise).toBeRejectedWithError(
+        /Connection timed out/
+      );
+      expect(rendererWorker1.destroyed).toBeTrue();
+      expect(await renderFirstPage(pdfDoc1)).toBeFalse();
+      await loadingTask1.destroy();
+
+      const loadingTask2 = getDocument(basicApiGetDocumentParams);
+      await loadingTask2.promise;
+      expect(loadingTask2._rendererWorker.port).toBeNull();
+      await loadingTask2.destroy();
+
+      GlobalWorkerOptions.rendererPorts = [];
+      brokenPort.terminate();
+      URL.revokeObjectURL(brokenSrc);
+    });
   });
 
   describe("PDFDocument", function () {
@@ -2975,6 +3462,153 @@ describe("api", function () {
       await loadingTask.destroy();
     });
 
+    it("embeds an externally generated FreeText appearance", async function () {
+      let loadingTask = getDocument(buildGetDocumentParams("empty.pdf"));
+      let pdfDoc = await loadingTask.promise;
+      const rect = [12, 34, 56, 78];
+      const value = "Hello from Firefox";
+      pdfDoc.annotationStorage.setValue("pdfjs_internal_editor_0", {
+        annotationType: AnnotationEditorType.FREETEXT,
+        rect,
+        rotation: 0,
+        fontSize: 10,
+        color: [0, 0, 0],
+        value,
+        pageIndex: 0,
+      });
+
+      let generatedEntries;
+      const data = await pdfDoc.saveDocument(entries => {
+        generatedEntries = entries;
+        return buildGeneratedAppearancePdf();
+      });
+      expect(generatedEntries).toEqual([
+        {
+          data: {
+            width: 44,
+            height: 44,
+            text: value,
+            color: "#000000",
+            fontSize: 10,
+            verticalAlign: "top",
+          },
+        },
+      ]);
+      const savedString = bytesToString(data);
+      // Preserve drawing operators, but drop marked-content operators.
+      expect(savedString).not.toContain(`(${value}) Tj`);
+      expect(savedString).toContain("/BBox [0 0 44 44]");
+      expect(savedString).toContain("1 0 0 -1 0 44 cm");
+      expect(savedString).toContain("0 4 40 20 re");
+      expect(savedString).toContain("1 0 0 -1 2 22 Tm");
+      expect(savedString).toContain("[(Array) 0.123456789012345 (operand)] TJ");
+      expect(savedString).not.toContain("/NonStruct");
+      expect(savedString).not.toContain("/Artifact");
+      expect(savedString).not.toContain("/ActualText");
+      expect(savedString).not.toContain("/MCID");
+      await loadingTask.destroy();
+
+      loadingTask = getDocument({ data });
+      pdfDoc = await loadingTask.promise;
+      const page = await pdfDoc.getPage(1);
+      const annotations = await page.getAnnotations();
+      expect(annotations[0].contentsObj.str).toEqual(value);
+
+      const operatorList = await page.getOperatorList({
+        annotationMode: AnnotationMode.ENABLE,
+      });
+      expect(operatorList.fnArray).toContain(OPS.showText);
+
+      await loadingTask.destroy();
+    });
+
+    it("copies an appearance image stream having an indirect filter", async function () {
+      const hexData = "0123456789abcdef".repeat(18) + ">";
+      const content = "q 44 0 0 44 0 0 cm /Im0 Do Q";
+      const generated = assemblePdf([
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] " +
+          "/Resources << /XObject << /Im0 4 0 R >> >> /Contents 6 0 R >>\nendobj\n",
+        "4 0 obj\n<< /Type /XObject /Subtype /Image /Width 12 /Height 12 " +
+          "/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter 5 0 R " +
+          `/Length ${hexData.length} >>\nstream\n${hexData}\nendstream\nendobj\n`,
+        "5 0 obj\n/ASCIIHexDecode\nendobj\n",
+        `6 0 obj\n<< /Length ${content.length} >>\n` +
+          `stream\n${content}\nendstream\nendobj\n`,
+      ]);
+
+      let loadingTask = getDocument({ data: buildEmptyPagePdf() });
+      let pdfDoc = await loadingTask.promise;
+      pdfDoc.annotationStorage.setValue("pdfjs_internal_editor_0", {
+        annotationType: AnnotationEditorType.FREETEXT,
+        rect: [12, 34, 56, 78],
+        rotation: 0,
+        fontSize: 10,
+        color: [0, 0, 0],
+        value: "Hello",
+        pageIndex: 0,
+      });
+
+      const data = await pdfDoc.saveDocument(() => generated);
+      const savedString = bytesToString(data);
+      expect(savedString).toContain("/Filter [/FlateDecode /ASCIIHexDecode]");
+      await loadingTask.destroy();
+
+      loadingTask = getDocument({ data });
+      pdfDoc = await loadingTask.promise;
+      const page = await pdfDoc.getPage(1);
+      const operatorList = await page.getOperatorList({
+        annotationMode: AnnotationMode.ENABLE,
+      });
+      expect(operatorList.fnArray).toContain(OPS.paintImageXObject);
+      await loadingTask.destroy();
+    });
+
+    it("embeds externally generated FreeText appearances sharing their font", async function () {
+      let loadingTask = getDocument({ data: buildEmptyPagePdf() });
+      let pdfDoc = await loadingTask.promise;
+      for (let i = 0; i < 2; i++) {
+        pdfDoc.annotationStorage.setValue(`pdfjs_internal_editor_${i}`, {
+          annotationType: AnnotationEditorType.FREETEXT,
+          rect: [12 + 50 * i, 34, 56 + 50 * i, 78],
+          rotation: 0,
+          fontSize: 10,
+          color: [0, 0, 0],
+          value: `Hello n°${i}`,
+          pageIndex: 0,
+        });
+      }
+
+      let generatedEntries;
+      const data = await pdfDoc.saveDocument(entries => {
+        generatedEntries = entries;
+        return buildGeneratedAppearancePdf([
+          "BT /F1 10 Tf (App0) Tj ET",
+          "BT /F1 10 Tf (App1) Tj ET",
+        ]);
+      });
+      expect(generatedEntries.map(entry => entry.data.text)).toEqual([
+        "Hello n°0",
+        "Hello n°1",
+      ]);
+      const savedString = bytesToString(data);
+      expect(savedString).toContain("(App0) Tj");
+      expect(savedString).toContain("(App1) Tj");
+      expect(savedString.match(/\/Subtype \/Form/g).length).toEqual(2);
+      expect(savedString.match(/\/BaseFont \/Helvetica/g).length).toEqual(1);
+      await loadingTask.destroy();
+
+      loadingTask = getDocument({ data });
+      pdfDoc = await loadingTask.promise;
+      const page = await pdfDoc.getPage(1);
+      const annotations = await page.getAnnotations();
+      expect(annotations.map(annotation => annotation.contentsObj.str)).toEqual(
+        ["Hello n°0", "Hello n°1"]
+      );
+      await loadingTask.destroy();
+    });
+
     it("write a value in an annotation, save the pdf and check the value in xfa datasets (1)", async function () {
       let loadingTask = getDocument(buildGetDocumentParams("issue16081.pdf"));
       let pdfDoc = await loadingTask.promise;
@@ -3628,6 +4262,84 @@ describe("api", function () {
       await loadingTask.destroy();
     });
 
+    it("reuses an existing highlight popup across saves", async function () {
+      let data = await DefaultFileReaderFactory.fetch({
+        path: TEST_PDFS_PATH + "highlight_popup.pdf",
+      });
+      for (let i = 1; i <= 2; i++) {
+        const loadingTask = getDocument({ data });
+        const pdfDoc = await loadingTask.promise;
+        pdfDoc.annotationStorage.setValue("pdfjs_internal_editor_0", {
+          annotationType: AnnotationEditorType.HIGHLIGHT,
+          id: "24R",
+          pageIndex: 0,
+          popup: { deleted: false, contents: `Hello ${i}` },
+          popupRef: "25R",
+        });
+        data = await pdfDoc.saveDocument();
+        await loadingTask.destroy();
+      }
+
+      const loadingTask = getDocument({ data });
+      const pdfDoc = await loadingTask.promise;
+      const page = await pdfDoc.getPage(1);
+      const annotations = await page.getAnnotations();
+
+      expect(annotations.length).toEqual(2);
+      const [highlight, popup] = annotations;
+      expect(highlight.id).toEqual("24R");
+      expect(highlight.popupRef).toEqual("25R");
+      expect(highlight.contentsObj.str).toEqual("Hello 2");
+      expect(popup.id).toEqual("25R");
+      expect(popup.annotationType).toEqual(AnnotationType.POPUP);
+      expect(popup.rect.some(x => x !== 0)).toEqual(true);
+      await loadingTask.destroy();
+    });
+
+    it("reuses a newly added popup across saves", async function () {
+      let data = await DefaultFileReaderFactory.fetch({
+        path: TEST_PDFS_PATH + "issue22124.pdf",
+      });
+      const rect = [613, 622, 793, 722];
+      let popupRef = "";
+      for (let i = 1; i <= 2; i++) {
+        const loadingTask = getDocument({ data });
+        const pdfDoc = await loadingTask.promise;
+        pdfDoc.annotationStorage.setValue("pdfjs_internal_editor_0", {
+          annotationType: AnnotationEditorType.HIGHLIGHT,
+          id: "6R",
+          pageIndex: 0,
+          popup: { deleted: false, contents: `Hello ${i}`, rect },
+          popupRef,
+        });
+        data = await pdfDoc.saveDocument();
+        await loadingTask.destroy();
+
+        if (i === 1) {
+          const task = getDocument({ data: data.slice() });
+          const page = await (await task.promise).getPage(1);
+          ({ popupRef } = (await page.getAnnotations())[0]);
+          await task.destroy();
+          expect(popupRef).not.toBeNull();
+        }
+      }
+
+      const loadingTask = getDocument({ data });
+      const pdfDoc = await loadingTask.promise;
+      const page = await pdfDoc.getPage(1);
+      const annotations = await page.getAnnotations();
+
+      expect(annotations.length).toEqual(2);
+      const [highlight, popup] = annotations;
+      expect(highlight.id).toEqual("6R");
+      expect(highlight.popupRef).toEqual(popupRef);
+      expect(highlight.contentsObj.str).toEqual("Hello 2");
+      expect(popup.id).toEqual(popupRef);
+      expect(popup.annotationType).toEqual(AnnotationType.POPUP);
+      expect(popup.rect).toEqual(rect);
+      await loadingTask.destroy();
+    });
+
     it("write an updated stamp annotation in a tagged pdf, save and check the structure tree", async function () {
       let loadingTask = getDocument(buildGetDocumentParams("stamps.pdf"));
       let pdfDoc = await loadingTask.promise;
@@ -3670,6 +4382,112 @@ describe("api", function () {
 
       expect(tree.children[0].alt).toEqual("An elephant with a red hat");
       expect(tree.children[1].alt).toEqual("The Firefox logo");
+
+      await loadingTask.destroy();
+    });
+
+    it("write an updated stamp annotation without alt text in a tagged pdf, save and check the structure tree", async function () {
+      let loadingTask = getDocument(buildGetDocumentParams("stamps.pdf"));
+      let pdfDoc = await loadingTask.promise;
+      pdfDoc.annotationStorage.setValue("pdfjs_internal_editor_4", {
+        annotationType: AnnotationEditorType.STAMP,
+        pageIndex: 0,
+        rect: [335.1, 394.83, 487.17, 521.47],
+        rotation: 0,
+        isSvg: false,
+        structTreeParentId: null,
+        accessibilityData: {
+          type: "Figure",
+          alt: "",
+          structParent: 0,
+        },
+        id: "58R",
+      });
+
+      const data = await pdfDoc.saveDocument();
+      await loadingTask.destroy();
+
+      loadingTask = getDocument({ data });
+      pdfDoc = await loadingTask.promise;
+      const page = await pdfDoc.getPage(1);
+      const tree = await page.getStructTree();
+
+      expect(tree.children).toEqual([
+        {
+          role: "Figure",
+          children: [
+            {
+              type: "annotation",
+              id: "pdfjs_internal_id_58R",
+            },
+          ],
+        },
+      ]);
+
+      await loadingTask.destroy();
+    });
+
+    it("write an updated stamp annotation without alt text in a tagged pdf, with an ActualText, save and check the structure tree", async function () {
+      const stampData = {
+        annotationType: AnnotationEditorType.STAMP,
+        pageIndex: 0,
+        rect: [335.1, 394.83, 487.17, 521.47],
+        rotation: 0,
+        isSvg: false,
+        structTreeParentId: null,
+        id: "58R",
+      };
+      let loadingTask = getDocument(buildGetDocumentParams("stamps.pdf"));
+      let pdfDoc = await loadingTask.promise;
+      pdfDoc.annotationStorage.setValue("pdfjs_internal_editor_4", {
+        ...stampData,
+        accessibilityData: {
+          type: "Figure",
+          alt: "",
+          actualText: "An elephant with a red hat",
+          structParent: 0,
+        },
+      });
+
+      let data = await pdfDoc.saveDocument();
+      await loadingTask.destroy();
+
+      loadingTask = getDocument({ data });
+      pdfDoc = await loadingTask.promise;
+      let page = await pdfDoc.getPage(1);
+      let tree = await page.getStructTree();
+
+      // ActualText supplies the label when Alt is missing.
+      expect(tree.children[0].alt).toEqual("An elephant with a red hat");
+
+      pdfDoc.annotationStorage.setValue("pdfjs_internal_editor_4", {
+        ...stampData,
+        accessibilityData: {
+          type: "Figure",
+          alt: "",
+          structParent: 0,
+        },
+      });
+
+      data = await pdfDoc.saveDocument();
+      await loadingTask.destroy();
+
+      loadingTask = getDocument({ data });
+      pdfDoc = await loadingTask.promise;
+      page = await pdfDoc.getPage(1);
+      tree = await page.getStructTree();
+
+      expect(tree.children).toEqual([
+        {
+          role: "Figure",
+          children: [
+            {
+              type: "annotation",
+              id: "pdfjs_internal_id_58R",
+            },
+          ],
+        },
+      ]);
 
       await loadingTask.destroy();
     });
@@ -4289,6 +5107,24 @@ page 1 / 3`);
       await loadingTask.destroy();
     });
 
+    it("gets text content, with ToUnicode entries for unencoded glyphs in a non-embedded Type1 font", async function () {
+      const loadingTask = getDocument(
+        buildGetDocumentParams("nonembedded_type1_tounicode.pdf", {
+          useSystemFonts: true,
+        })
+      );
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+      const { items } = await pdfPage.getTextContent({
+        disableNormalization: true,
+      });
+      const text = mergeText(items);
+
+      expect(text).toEqual("óº€íºXABéê");
+
+      await loadingTask.destroy();
+    });
+
     it("gets text content, with no extra spaces (issue 16119)", async function () {
       const loadingTask = getDocument(buildGetDocumentParams("issue16119.pdf"));
       const pdfDoc = await loadingTask.promise;
@@ -4303,6 +5139,38 @@ page 1 / 3`);
           "Engang var der i Samvirke en opskrift på en fiskelagkage, som jeg med"
         )
       ).toBeTrue();
+
+      await loadingTask.destroy();
+    });
+
+    it("gets text content, with no extra spaces (issue 21890)", async function () {
+      const loadingTask = getDocument(buildGetDocumentParams("bug1108301.pdf"));
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+      const { items } = await pdfPage.getTextContent({
+        disableNormalization: true,
+      });
+      const text = mergeText(items);
+
+      expect(text).toEqual("কিপরাইটঃ- এেসা দব্ীন িশিখ পর্কাশনী");
+
+      await loadingTask.destroy();
+    });
+
+    it("gets text content, with the advance of a glyph containing a combining mark (issue 21890)", async function () {
+      const loadingTask = getDocument(buildGetDocumentParams("issue21890.pdf"));
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+      const { items } = await pdfPage.getTextContent({
+        disableNormalization: true,
+      });
+
+      expect(items).toEqual([
+        jasmine.objectContaining({
+          str: "सप्रणाम",
+          width: 109.12,
+        }),
+      ]);
 
       await loadingTask.destroy();
     });
@@ -4741,6 +5609,19 @@ PDF is read by Firefox. I want to know whether any of the two words in this
 paragraph run together. If they do, I will file a bug report. The problem seems to
 occur somewhere between the 240th and 260th character in the paragraph. I should
 have written that much by now. So, here’s to squashing bugs.`);
+
+      await loadingTask.destroy();
+    });
+
+    it("gets text content with zero initial font size (issue 22381)", async function () {
+      const loadingTask = getDocument(buildGetDocumentParams("issue22381.pdf"));
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+      const { items } = await pdfPage.getTextContent({
+        disableNormalization: true,
+      });
+      const text = mergeText(items);
+      expect(text).toEqual("hiddenVisible text");
 
       await loadingTask.destroy();
     });
@@ -5320,14 +6201,18 @@ have written that much by now. So, here’s to squashing bugs.`);
       const pdfDoc = await loadingTask.promise;
       const pdfPage = await pdfDoc.getPage(1);
       await pdfPage.getOperatorList();
-      const stats = pdfPage.stats;
 
+      const { stats } = pdfPage;
       expect(stats).toBeInstanceOf(StatTimer);
       expect(stats.times.length).toEqual(1);
 
       const [statEntry] = stats.times;
+
       expect(statEntry.name).toEqual("Page Request");
-      expect(statEntry.end - statEntry.start).toBeGreaterThanOrEqual(0);
+      const duration = statEntry.end - statEntry.start;
+      expect(duration).toBeGreaterThanOrEqual(0);
+
+      expect(stats.toString()).toEqual(`Page Request ${duration}ms\n`);
 
       await loadingTask.destroy();
     });
@@ -5360,14 +6245,25 @@ have written that much by now. So, here’s to squashing bugs.`);
       expect(stats.times.length).toEqual(3);
 
       const [statEntryOne, statEntryTwo, statEntryThree] = stats.times;
+
       expect(statEntryOne.name).toEqual("Page Request");
-      expect(statEntryOne.end - statEntryOne.start).toBeGreaterThanOrEqual(0);
+      const durationOne = statEntryOne.end - statEntryOne.start;
+      expect(durationOne).toBeGreaterThanOrEqual(0);
 
       expect(statEntryTwo.name).toEqual("Rendering");
-      expect(statEntryTwo.end - statEntryTwo.start).toBeGreaterThan(0);
+      const durationTwo = statEntryTwo.end - statEntryTwo.start;
+      expect(durationTwo).toBeGreaterThan(0);
 
       expect(statEntryThree.name).toEqual("Overall");
-      expect(statEntryThree.end - statEntryThree.start).toBeGreaterThan(0);
+      const durationThree = statEntryThree.end - statEntryThree.start;
+      expect(durationThree).toBeGreaterThan(0);
+
+      const expectedString = [
+        `Page Request ${durationOne}ms\n`,
+        `Rendering    ${durationTwo}ms\n`,
+        `Overall      ${durationThree}ms\n`,
+      ].join("");
+      expect(stats.toString()).toEqual(expectedString);
 
       canvasFactory.destroy(canvasAndCtx);
       await loadingTask.destroy();
@@ -5485,6 +6381,236 @@ have written that much by now. So, here’s to squashing bugs.`);
       canvasFactory.destroy(canvasAndCtx);
     });
 
+    it("rejects when a Type3 glyph throws while recording", async function () {
+      if (isNodeJS) {
+        pending("@napi-rs/canvas accepts negative gradient radii.");
+      }
+      // The glyph's negative shading radius makes createRadialGradient throw.
+      const loadingTask = getDocument(
+        buildGetDocumentParams("type3_glyph_error.pdf", {
+          disableWorkerRendering: true,
+        })
+      );
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+      const viewport = pdfPage.getViewport({ scale: 1 });
+
+      const { canvasFactory } = pdfDoc;
+      const canvasAndCtx = canvasFactory.create(
+        viewport.width,
+        viewport.height
+      );
+      for (const recordOptions of [
+        { recordImages: true },
+        { recordOperations: true },
+      ]) {
+        for (let i = 0; i < 2; i++) {
+          const renderTask = pdfPage.render({
+            canvas: canvasAndCtx.canvas,
+            viewport,
+            ...recordOptions,
+          });
+          await expectAsync(renderTask.promise).toBeRejectedWith(
+            jasmine.objectContaining({ name: "IndexSizeError" })
+          );
+          // Cancelling runs the completion callback again.
+          expect(() => renderTask.cancel()).not.toThrow();
+        }
+      }
+
+      canvasFactory.destroy(canvasAndCtx);
+      await loadingTask.destroy();
+    });
+
+    it("renders a page renumbered while its operator list was pending", async function () {
+      const loadingTask = getDocument(buildGetDocumentParams(basicApiFileName));
+      const pdfDoc = await loadingTask.promise;
+      const [firstPage, secondPage] = await Promise.all([
+        pdfDoc.getPage(1),
+        pdfDoc.getPage(2),
+      ]);
+
+      const viewport = firstPage.getViewport({ scale: 1 });
+      const { canvasFactory } = pdfDoc;
+      const canvasAndCtx = canvasFactory.create(
+        viewport.width,
+        viewport.height
+      );
+      const renderTask = firstPage.render({
+        canvas: canvasAndCtx.canvas,
+        viewport,
+      });
+      expect(renderTask).toBeInstanceOf(RenderTask);
+
+      // Move page 2 before page 1 during rendering (issue 21954).
+      pdfDoc.pagesMapper.movePages(new Set([2]), [2], 0);
+      firstPage.pageNumber = 2;
+      secondPage.pageNumber = 1;
+
+      await renderTask.promise;
+      expect(firstPage.pageNumber).toEqual(2);
+
+      canvasFactory.destroy(canvasAndCtx);
+      await loadingTask.destroy();
+    });
+
+    it("creates the annotation canvases when rendering into an OffscreenCanvas", async function () {
+      if (isNodeJS) {
+        pending("OffscreenCanvas is not supported in Node.js.");
+      }
+      const loadingTask = getDocument(buildGetDocumentParams("bug1844576.pdf"));
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      const canvas = new OffscreenCanvas(viewport.width, viewport.height);
+      const annotationCanvasMap = new Map();
+
+      const renderTask = pdfPage.render({
+        canvas,
+        viewport,
+        annotationMode: AnnotationMode.ENABLE_FORMS,
+        annotationCanvasMap,
+      });
+      expect(renderTask.isWorkerRendering).toBeTrue();
+      await renderTask.promise;
+
+      expect([...annotationCanvasMap.keys()].sort()).toEqual(["12R", "9R"]);
+      for (const annotationCanvas of annotationCanvasMap.values()) {
+        expect(annotationCanvas).toBeInstanceOf(HTMLCanvasElement);
+      }
+
+      await loadingTask.destroy();
+    });
+
+    it("renders a tiling pattern in the worker after a main-thread render", async function () {
+      if (isNodeJS) {
+        pending("Worker rendering is not supported in Node.js.");
+      }
+      const loadingTask = getDocument(
+        buildGetDocumentParams("tiling-pattern-large-steps.pdf")
+      );
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+      const viewport = pdfPage.getViewport({ scale: 0.25 });
+      const { canvasFactory } = pdfDoc;
+
+      for (const useCanvasContext of [true, false]) {
+        const canvasAndCtx = canvasFactory.create(
+          viewport.width,
+          viewport.height
+        );
+        const renderTask = pdfPage.render(
+          useCanvasContext
+            ? { canvasContext: canvasAndCtx.context, viewport }
+            : { canvas: canvasAndCtx.canvas, viewport }
+        );
+        expect(renderTask.isWorkerRendering).toEqual(!useCanvasContext);
+        await renderTask.promise;
+
+        const { data } = canvasAndCtx.context.getImageData(
+          viewport.width / 2,
+          viewport.height / 2,
+          1,
+          1
+        );
+        expect(Array.from(data)).toEqual([255, 0, 0, 255]);
+        canvasFactory.destroy(canvasAndCtx);
+      }
+
+      await loadingTask.destroy();
+    });
+
+    it("renders into a zero-width canvas", async function () {
+      if (isNodeJS) {
+        pending("Worker rendering is not supported in Node.js.");
+      }
+      const loadingTask = getDocument(buildGetDocumentParams("bug1844576.pdf"));
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      const canvas = document.createElement("canvas");
+      canvas.width = 0;
+      canvas.height = viewport.height;
+      const annotationCanvasMap = new Map();
+
+      const renderTask = pdfPage.render({
+        canvas,
+        viewport,
+        annotationMode: AnnotationMode.ENABLE_FORMS,
+        annotationCanvasMap,
+      });
+      expect(renderTask.isWorkerRendering).toBeTrue();
+      await renderTask.promise;
+
+      expect([...annotationCanvasMap.keys()].sort()).toEqual(["12R", "9R"]);
+
+      await loadingTask.destroy();
+    });
+
+    it("falls back to the main thread when the renderer worker fails", async function () {
+      if (isNodeJS) {
+        pending("Worker rendering is not supported in Node.js.");
+      }
+      const loadingTask = getDocument(buildGetDocumentParams(basicApiFileName));
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      const { canvasFactory } = pdfDoc;
+      const { rendererWorker } = pdfDoc._transport;
+      const render = () =>
+        pdfPage.render({
+          canvas: canvasFactory.create(viewport.width, viewport.height).canvas,
+          viewport,
+        });
+
+      const inFlightTask = render();
+      expect(inFlightTask.isWorkerRendering).toBeTrue();
+
+      // Unknown actions throw before sending a reply.
+      await expectAsync(
+        rendererWorker.sendWithPromise("UnknownAction", null)
+      ).toBeRejectedWithError("Renderer worker was destroyed.");
+      expect(rendererWorker.messageHandler).toBeNull();
+
+      // Rendering may fail if worker graphics were already initialized.
+      await inFlightTask.promise.catch(() => {});
+
+      const renderTask = render();
+      expect(renderTask.isWorkerRendering).toBeFalse();
+      await renderTask.promise;
+
+      await loadingTask.destroy();
+    });
+
+    it("loads the document when the renderer worker fails during loading", async function () {
+      if (isNodeJS) {
+        pending("Worker rendering is not supported in Node.js.");
+      }
+      const loadingTask = getDocument(buildGetDocumentParams(basicApiFileName));
+      const rendererWorker = loadingTask._rendererWorker;
+      await rendererWorker.promise;
+      // Fail after the handshake, before transport creation.
+      rendererWorker._webWorker.dispatchEvent(
+        new ErrorEvent("error", { message: "Test failure." })
+      );
+      expect(rendererWorker.messageHandler).toBeNull();
+
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      const renderTask = pdfPage.render({
+        canvas: pdfDoc.canvasFactory.create(viewport.width, viewport.height)
+          .canvas,
+        viewport,
+      });
+      expect(renderTask.isWorkerRendering).toBeFalse();
+      await renderTask.promise;
+
+      await loadingTask.destroy();
+    });
+
     it("cleans up document resources after rendering of page", async function () {
       const loadingTask = getDocument(buildGetDocumentParams(basicApiFileName));
       const pdfDoc = await loadingTask.promise;
@@ -5512,6 +6638,207 @@ have written that much by now. So, here’s to squashing bugs.`);
 
       canvasFactory.destroy(canvasAndCtx);
       await loadingTask.destroy();
+    });
+
+    async function checkTransferFunction(disableWorkerRendering) {
+      // Browser main-thread rendering uses SVG transfer filters when supported.
+      // Node.js and renderer workers use the JavaScript fallback.
+      const loadingTask = getDocument(
+        buildGetDocumentParams("transfer_maps.pdf", { disableWorkerRendering })
+      );
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+      const viewport = pdfPage.getViewport({ scale: 1 });
+
+      const { canvasFactory } = pdfDoc;
+      const canvasAndCtx = canvasFactory.create(
+        viewport.width,
+        viewport.height
+      );
+      const renderTask = pdfPage.render({
+        canvas: canvasAndCtx.canvas,
+        viewport,
+      });
+      await renderTask.promise;
+
+      const getPixel = (x, y) =>
+        Array.from(canvasAndCtx.context.getImageData(x, y, 1, 1).data);
+      const CYAN = [0, 255, 255, 255],
+        YELLOW = [255, 255, 0, 255];
+      expect(getPixel(30, 30)).withContext("fill").toEqual(CYAN);
+      expect(getPixel(80, 30)).withContext("inline image").toEqual(CYAN);
+      // Two of the four mask pixels are painted.
+      expect(getPixel(120, 20)).withContext("image mask").toEqual(CYAN);
+      expect(getPixel(140, 40)).withContext("image mask").toEqual(CYAN);
+      expect(getPixel(140, 20))
+        .withContext("image mask")
+        .toEqual([255, 255, 255, 255]);
+      expect(getPixel(175, 30)).withContext("shading").toEqual(CYAN);
+      expect(getPixel(30, 80))
+        .withContext("transparency group")
+        .toEqual(YELLOW);
+      expect(getPixel(80, 80))
+        .withContext("colored tiling pattern")
+        .toEqual(YELLOW);
+      expect(getPixel(130, 80))
+        .withContext("uncolored tiling pattern")
+        .toEqual(CYAN);
+      // The transfer function was reset to /Identity before this fill.
+      expect(getPixel(175, 80))
+        .withContext("identity")
+        .toEqual([255, 0, 0, 255]);
+      expect(getPixel(30, 130)).withContext("stroke").toEqual(YELLOW);
+      expect(getPixel(30, 175)).withContext("shading pattern").toEqual(CYAN);
+      // P3 transfers the cell's initial black to white.
+      expect(getPixel(80, 175))
+        .withContext("colored tiling pattern with a group")
+        .toEqual([255, 255, 255, 255]);
+      // /Identity is set after selecting P4, so its black stays black.
+      expect(getPixel(130, 175))
+        .withContext("colored tiling pattern after a TR change")
+        .toEqual([0, 0, 0, 255]);
+      // Only the green component has an (inverting) transfer function.
+      expect(getPixel(180, 130))
+        .withContext("partial identity array")
+        .toEqual(YELLOW);
+      // A nonlinear map must be applied after gradient interpolation.
+      for (const [x, expected] of [
+        [85, 16],
+        [110, 65],
+        [135, 145],
+      ]) {
+        const [r, g, b, a] = getPixel(x, 130);
+        expect([g, b, a])
+          .withContext(`gradient at x=${x}`)
+          .toEqual([r, r, 255]);
+        expect(Math.abs(r - expected))
+          .withContext(`gradient at x=${x}`)
+          .toBeLessThanOrEqual(3);
+      }
+      expect(getPixel(5, 5))
+        .withContext("background")
+        .toEqual([255, 255, 255, 255]);
+
+      canvasFactory.destroy(canvasAndCtx);
+      await loadingTask.destroy();
+    }
+
+    it("applies the transfer function of the graphics state", async function () {
+      await checkTransferFunction(/* disableWorkerRendering = */ false);
+    });
+
+    it("applies the transfer function of the graphics state on the main-thread", async function () {
+      await checkTransferFunction(/* disableWorkerRendering = */ true);
+    });
+
+    async function checkImageSmoothingPixelRatio(disableWorkerRendering) {
+      // At scale 2, this checkerboard is smoothed at DPR 2 but not DPR 1.
+      const image = "00FF00FFFF00FF0000FF00FFFF00FF00>";
+      const contents = "q 4 0 0 4 0 0 cm /Im0 Do Q";
+      const data = assemblePdf([
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 4 4] " +
+          "/Resources << /XObject << /Im0 4 0 R >> >> " +
+          "/Contents 5 0 R >>\nendobj\n",
+        "4 0 obj\n<< /Type /XObject /Subtype /Image /Width 4 /Height 4 " +
+          "/ColorSpace /DeviceGray /BitsPerComponent 8 " +
+          `/Filter /ASCIIHexDecode /Length ${image.length} >>\n` +
+          `stream\n${image}\nendstream\nendobj\n`,
+        `5 0 obj\n<< /Length ${contents.length} >>\n` +
+          `stream\n${contents}\nendstream\nendobj\n`,
+      ]);
+      const loadingTask = getDocument({ data, disableWorkerRendering });
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+      const viewport = pdfPage.getViewport({ scale: 2 });
+      const { canvasFactory } = pdfDoc;
+      const descriptor = Object.getOwnPropertyDescriptor(
+        globalThis,
+        "devicePixelRatio"
+      );
+
+      try {
+        for (const pixelRatio of [1, 2]) {
+          Object.defineProperty(globalThis, "devicePixelRatio", {
+            value: pixelRatio,
+            configurable: true,
+          });
+          const canvasAndCtx = canvasFactory.create(
+            viewport.width,
+            viewport.height
+          );
+          const renderTask = pdfPage.render({
+            canvas: canvasAndCtx.canvas,
+            viewport,
+          });
+          await renderTask.promise;
+          expect(renderTask.isWorkerRendering).toEqual(
+            !disableWorkerRendering && !isNodeJS
+          );
+
+          const { data: pixels } = canvasAndCtx.context.getImageData(
+            0,
+            0,
+            viewport.width,
+            viewport.height
+          );
+          let smoothed = false;
+          for (let i = 0, ii = pixels.length; i < ii; i += 4) {
+            if (pixels[i] !== 0 && pixels[i] !== 255) {
+              smoothed = true;
+              break;
+            }
+          }
+          expect(smoothed)
+            .withContext(`devicePixelRatio = ${pixelRatio}`)
+            .toEqual(pixelRatio === 2);
+          canvasFactory.destroy(canvasAndCtx);
+        }
+      } finally {
+        if (descriptor) {
+          Object.defineProperty(globalThis, "devicePixelRatio", descriptor);
+        } else {
+          delete globalThis.devicePixelRatio;
+        }
+        await loadingTask.destroy();
+      }
+    }
+
+    it("uses the device pixel ratio for image smoothing", async function () {
+      await checkImageSmoothingPixelRatio(/* disableWorkerRendering = */ false);
+    });
+
+    it("uses the device pixel ratio for image smoothing on the main-thread", async function () {
+      await checkImageSmoothingPixelRatio(/* disableWorkerRendering = */ true);
+    });
+
+    it("creates the canvas context with the same options on both paths", async function () {
+      if (isNodeJS) {
+        pending("Worker rendering is not supported in Node.js.");
+      }
+      for (const disableWorkerRendering of [false, true]) {
+        const loadingTask = getDocument(
+          buildGetDocumentParams(basicApiFileName, { disableWorkerRendering })
+        );
+        const pdfDoc = await loadingTask.promise;
+        const pdfPage = await pdfDoc.getPage(1);
+        const viewport = pdfPage.getViewport({ scale: 0.5 });
+
+        const canvas = document.createElement("canvas");
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        const renderTask = pdfPage.render({ canvas, viewport });
+        expect(renderTask.isWorkerRendering).toEqual(!disableWorkerRendering);
+        await renderTask.promise;
+
+        // Reuse the context created during rendering.
+        const attributes = canvas.getContext("2d").getContextAttributes();
+        expect(attributes.alpha).toBeFalse();
+        expect(attributes.willReadFrequently).toBeTrue();
+
+        await loadingTask.destroy();
+      }
     });
 
     it("cleans up document resources during rendering of page", async function () {
@@ -5574,7 +6901,7 @@ have written that much by now. So, here’s to squashing bugs.`);
       );
       const pdfDoc = await loadingTask.promise;
       const { canvasFactory } = pdfDoc;
-      let checkedCopyLocalImage = false,
+      let checkedReusedDecodedImage = false,
         firstImgData = null;
 
       for (let i = 1; i <= pdfDoc.numPages; i++) {
@@ -5638,25 +6965,24 @@ have written that much by now. So, here’s to squashing bugs.`);
           expect(currentImgData.data).toEqual(firstImgData.data);
 
           if (i === NUM_PAGES_THRESHOLD) {
-            // Given the small image size, and its lack of SMask/Mask data,
-            // the image should *not* be copied in the main-thread.
-            checkedCopyLocalImage = currentImgData.CopyLocalImage;
+            // This small, unmasked pixel buffer bypasses both reuse paths.
+            checkedReusedDecodedImage = currentImgData.reusedDecodedImage;
           }
         }
       }
-      expect(checkedCopyLocalImage).toBeUndefined();
+      expect(checkedReusedDecodedImage).toBeUndefined();
 
       firstImgData = null;
       await loadingTask.destroy();
     });
 
-    it("caches image resources at the document/page level, with main-thread copying of complex images (issue 11518)", async function () {
+    it("caches image resources at the document/page level, with re-use of decoded complex images (issue 11518)", async function () {
       const { NUM_PAGES_THRESHOLD } = GlobalImageCache;
 
       const loadingTask = getDocument(buildGetDocumentParams("issue11518.pdf"));
       const pdfDoc = await loadingTask.promise;
       const { canvasFactory } = pdfDoc;
-      let checkedCopyLocalImage = false;
+      let checkedReusedDecodedImage = false;
 
       for (let i = 1; i <= pdfDoc.numPages; i++) {
         const pdfPage = await pdfDoc.getPage(i);
@@ -5689,15 +7015,186 @@ have written that much by now. So, here’s to squashing bugs.`);
           expect(objs.has(objId)).toBeFalse();
           expect(commonObjs.has(objId)).toBeTrue();
 
-          // Ensure that the image was copied in the main-thread (into
-          // commonObjs), rather than being re-parsed in the worker-thread.
           const imgData = commonObjs.get(objId);
-          checkedCopyLocalImage = imgData.CopyLocalImage;
+          checkedReusedDecodedImage = imgData.reusedDecodedImage;
+          if (!isNodeJS) {
+            expect(imgData.bitmap).toBeInstanceOf(
+              FeatureTest.platform.isFirefox ? VideoFrame : ImageBitmap
+            );
+          }
         } else {
           break;
         }
       }
-      expect(checkedCopyLocalImage).toBeTrue();
+      expect(checkedReusedDecodedImage).toBeTrue();
+
+      await loadingTask.destroy();
+    });
+
+    it("re-uses decoded images during main-thread rendering (issue 11518)", async function () {
+      if (isNodeJS) {
+        pending("Node.js doesn't decode images into bitmaps.");
+      }
+      // Test disabled worker rendering and the canvasContext fallback.
+      for (const useCanvasContext of [false, true]) {
+        const loadingTask = getDocument(
+          buildGetDocumentParams("issue11518.pdf", {
+            disableWorkerRendering: !useCanvasContext,
+          })
+        );
+        const pdfDoc = await loadingTask.promise;
+        const { canvasFactory } = pdfDoc;
+        let imgData;
+
+        for (let i = 1; i <= 2; i++) {
+          const pdfPage = await pdfDoc.getPage(i);
+          const viewport = pdfPage.getViewport({ scale: 1 });
+          const canvasAndCtx = canvasFactory.create(
+            viewport.width,
+            viewport.height
+          );
+          const renderTask = pdfPage.render(
+            useCanvasContext
+              ? { canvasContext: canvasAndCtx.context, viewport }
+              : { canvas: canvasAndCtx.canvas, viewport }
+          );
+          expect(renderTask.isWorkerRendering).toBeFalse();
+          await renderTask.promise;
+          canvasFactory.destroy(canvasAndCtx);
+
+          const opList = renderTask.getOperatorList();
+          const imgIndex = opList.fnArray.indexOf(OPS.paintImageXObject);
+          const [objId] = opList.argsArray[imgIndex];
+          imgData = pdfPage.commonObjs.has(objId)
+            ? pdfPage.commonObjs.get(objId)
+            : null;
+        }
+        expect(imgData.reusedDecodedImage)
+          .withContext(`useCanvasContext: ${useCanvasContext}`)
+          .toBeTrue();
+        expect(imgData.bitmap)
+          .withContext(`useCanvasContext: ${useCanvasContext}`)
+          .toBeInstanceOf(
+            FeatureTest.platform.isFirefox ? VideoFrame : ImageBitmap
+          );
+
+        await loadingTask.destroy();
+      }
+    });
+
+    it("keeps a paused page's images usable after another page re-uses them", async function () {
+      if (isNodeJS) {
+        pending("This test checks browser bitmap ownership.");
+      }
+      const contents =
+        "q 10 0 0 10 0 0 cm /Im0 Do Q\nq 10 0 0 10 10 0 cm /Im0 Do Q\n";
+      const data = assemblePdf([
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n",
+        ...[3, 4].map(
+          num =>
+            `${num} 0 obj\n<< /Type /Page /Parent 2 0 R ` +
+            "/MediaBox [0 0 20 10] /Resources << /XObject << /Im0 5 0 R >> >> " +
+            "/Contents 6 0 R >>\nendobj\n"
+        ),
+        "5 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 " +
+          "/ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 7 0 R " +
+          "/Filter /ASCIIHexDecode /Length 7 >>\nstream\nFF0000>\nendstream\nendobj\n",
+        `6 0 obj\n<< /Length ${contents.length} >>\nstream\n${contents}endstream\nendobj\n`,
+        "7 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 " +
+          "/ColorSpace /DeviceGray /BitsPerComponent 8 " +
+          "/Filter /ASCIIHexDecode /Length 3 >>\nstream\nFF>\nendstream\nendobj\n",
+      ]);
+      const loadingTask = getDocument({ data, disableWorkerRendering: true });
+      const pdfDoc = await loadingTask.promise;
+      const { canvasFactory } = pdfDoc;
+      const firstCanvas = canvasFactory.create(20, 10);
+      const secondCanvas = canvasFactory.create(20, 10);
+      try {
+        const firstPage = await pdfDoc.getPage(1);
+        const firstRenderParams = {
+          canvas: firstCanvas.canvas,
+          viewport: firstPage.getViewport({ scale: 1 }),
+        };
+        // Decode the image and cache the operator list, so that the next
+        // rendering pauses before painting anything.
+        await firstPage.render(firstRenderParams).promise;
+
+        // Pause before repainting both occurrences of the decoded image.
+        const paused = Promise.withResolvers();
+        const firstTask = firstPage.render(firstRenderParams);
+        firstTask.onContinue = cont => {
+          paused.resolve(cont);
+        };
+        const resume = await Promise.race([
+          paused.promise,
+          firstTask.promise.then(() => {
+            throw new Error("The first page completed without pausing.");
+          }),
+        ]);
+
+        const secondPage = await pdfDoc.getPage(2);
+        const secondTask = secondPage.render({
+          canvas: secondCanvas.canvas,
+          viewport: secondPage.getViewport({ scale: 1 }),
+        });
+        await secondTask.promise;
+        const { fnArray, argsArray } = secondTask.getOperatorList();
+        const [objId] = argsArray[fnArray.indexOf(OPS.paintImageXObject)];
+        expect(secondPage.commonObjs.get(objId).reusedDecodedImage).toBeTrue();
+
+        firstTask.onContinue = null;
+        resume();
+        await firstTask.promise;
+        for (const canvas of [firstCanvas, secondCanvas]) {
+          for (const x of [5, 15]) {
+            expect(canvas.context.getImageData(x, 5, 1, 1).data).toEqual(
+              new Uint8ClampedArray([255, 0, 0, 255])
+            );
+          }
+        }
+      } finally {
+        await loadingTask.destroy();
+        canvasFactory.destroy(firstCanvas);
+        canvasFactory.destroy(secondCanvas);
+      }
+    });
+
+    it("doesn't re-use the decoded images of a cleaned-up page (issue 11518)", async function () {
+      if (isNodeJS) {
+        pending("Node.js doesn't decode images into bitmaps.");
+      }
+      const loadingTask = getDocument(buildGetDocumentParams("issue11518.pdf"));
+      const pdfDoc = await loadingTask.promise;
+      const { canvasFactory } = pdfDoc;
+
+      const renderPage = async pdfPage => {
+        const viewport = pdfPage.getViewport({ scale: 1 });
+        const canvasAndCtx = canvasFactory.create(
+          viewport.width,
+          viewport.height
+        );
+        const renderTask = pdfPage.render({
+          canvas: canvasAndCtx.canvas,
+          viewport,
+        });
+        await renderTask.promise;
+        canvasFactory.destroy(canvasAndCtx);
+
+        const opList = renderTask.getOperatorList();
+        const imgIndex = opList.fnArray.indexOf(OPS.paintImageXObject);
+        return opList.argsArray[imgIndex][0];
+      };
+
+      const firstPage = await pdfDoc.getPage(1);
+      await renderPage(firstPage);
+      expect(firstPage.cleanup()).toBeTrue();
+
+      const secondPage = await pdfDoc.getPage(2);
+      const objId = await renderPage(secondPage);
+      const imgData = secondPage.commonObjs.get(objId);
+      expect(imgData.bitmap).toBeInstanceOf(ImageBitmap);
+      expect(imgData.reusedDecodedImage).toBeUndefined();
 
       await loadingTask.destroy();
     });
@@ -5855,6 +7352,326 @@ have written that much by now. So, here’s to squashing bugs.`);
 
       canvasFactory.destroy(canvasAndCtx);
       await loadingTask.destroy();
+    });
+
+    it("should render with operationsFilter", async function () {
+      const BLACK = FeatureTest.isLittleEndian ? 0xff000000 : 0x000000ff,
+        WHITE = 0xffffffff;
+
+      const loadingTask = getDocument(buildGetDocumentParams("clippath.pdf"));
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+      const viewport = pdfPage.getViewport({ scale: 1 });
+
+      const { canvasFactory } = pdfDoc;
+
+      // Normal rendering.
+      const canvasAndCtx1 = canvasFactory.create(
+        viewport.width,
+        viewport.height
+      );
+      const renderTask1 = pdfPage.render({
+        canvasContext: canvasAndCtx1.context,
+        viewport,
+      });
+      expect(renderTask1).toBeInstanceOf(RenderTask);
+
+      await renderTask1.promise;
+      const uint32Img1 = new Uint32Array(
+        canvasAndCtx1.context.getImageData(
+          0,
+          0,
+          viewport.width,
+          viewport.height
+        ).data.buffer
+      );
+      // The page should render with a black rectangle on a white background.
+      const numPixels = { black: 0, white: 0, other: 0 };
+      uint32Img1.forEach(p => {
+        switch (p) {
+          case BLACK:
+            numPixels.black++;
+            break;
+          case WHITE:
+            numPixels.white++;
+            break;
+          default:
+            numPixels.other++;
+        }
+      });
+      expect(numPixels).toEqual({ black: 7200, white: 12800, other: 0 });
+      canvasFactory.destroy(canvasAndCtx1);
+
+      // operationsFilter rendering, skipping all path-rendering operators.
+      const canvasAndCtx2 = canvasFactory.create(
+        viewport.width,
+        viewport.height
+      );
+      const renderTask2 = pdfPage.render({
+        canvasContext: canvasAndCtx2.context,
+        viewport,
+        operationsFilter: (i, operatorList) =>
+          operatorList.fnArray[i] !== OPS.constructPath,
+      });
+      expect(renderTask2).toBeInstanceOf(RenderTask);
+
+      await renderTask2.promise;
+      const uint32Img2 = new Uint32Array(
+        canvasAndCtx2.context.getImageData(
+          0,
+          0,
+          viewport.width,
+          viewport.height
+        ).data.buffer
+      );
+      // The page should render completely white.
+      expect(uint32Img2.every(p => p === WHITE)).toBeTrue();
+      canvasFactory.destroy(canvasAndCtx2);
+
+      await loadingTask.destroy();
+    });
+
+    it("re-uses the operator list in the renderer worker", async function () {
+      if (isNodeJS) {
+        pending("Worker rendering is not supported in Node.js.");
+      }
+      const BLACK = FeatureTest.isLittleEndian ? 0xff000000 : 0x000000ff,
+        WHITE = 0xffffffff;
+
+      const loadingTask = getDocument(buildGetDocumentParams("clippath.pdf"));
+      const pdfDoc = await loadingTask.promise;
+      const pdfPage = await pdfDoc.getPage(1);
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      const { canvasFactory } = pdfDoc;
+
+      const { rendererWorker } = pdfDoc._transport;
+      await rendererWorker.promise;
+      const { messageHandler } = rendererWorker;
+      spyOn(messageHandler, "send").and.callThrough();
+      const countSentOperators = () =>
+        messageHandler.send.calls
+          .allArgs()
+          .filter(([action]) => action === "AppendOperatorList")
+          .reduce((count, [, { fnArray }]) => count + fnArray.length, 0);
+
+      const render = async operationsFilter => {
+        const canvasAndCtx = canvasFactory.create(
+          viewport.width,
+          viewport.height
+        );
+        const renderTask = pdfPage.render({
+          canvas: canvasAndCtx.canvas,
+          viewport,
+          operationsFilter,
+        });
+        expect(renderTask.isWorkerRendering).toBeTrue();
+        await renderTask.promise;
+
+        const numPixels = { black: 0, white: 0, other: 0 };
+        for (const p of new Uint32Array(
+          canvasAndCtx.context.getImageData(
+            0,
+            0,
+            viewport.width,
+            viewport.height
+          ).data.buffer
+        )) {
+          if (p === BLACK) {
+            numPixels.black++;
+          } else if (p === WHITE) {
+            numPixels.white++;
+          } else {
+            numPixels.other++;
+          }
+        }
+        canvasFactory.destroy(canvasAndCtx);
+        return { numPixels, operatorList: renderTask.getOperatorList() };
+      };
+      const NORMAL = { black: 7200, white: 12800, other: 0 },
+        FILTERED = { black: 0, white: 20000, other: 0 };
+      const skipPaths = (i, operatorList) =>
+        operatorList.fnArray[i] !== OPS.constructPath;
+
+      const first = await render();
+      expect(first.numPixels).toEqual(NORMAL);
+      const { length } = first.operatorList.fnArray;
+      expect(countSentOperators()).toEqual(length);
+
+      // Concurrent filtered and unfiltered renders reuse the cached operators.
+      const [filtered, normal] = await Promise.all([
+        render(skipPaths),
+        render(),
+      ]);
+      expect(filtered.numPixels).toEqual(FILTERED);
+      expect(normal.numPixels).toEqual(NORMAL);
+      expect(countSentOperators()).toEqual(length);
+
+      // Page cleanup clears the worker's operator cache.
+      expect(pdfPage.cleanup()).toBeTrue();
+      expect((await render()).numPixels).toEqual(NORMAL);
+      expect(countSentOperators()).toEqual(2 * length);
+
+      await loadingTask.destroy();
+    });
+
+    it("should Wasm-decode images if multiple PDFs are parsed in parallel in one worker (issue 22131)", async function () {
+      const BLACK = FeatureTest.isLittleEndian ? 0xff000000 : 0x000000ff,
+        WHITE = 0xffffffff;
+
+      async function renderPage(pdfDoc, noOtherPixels = false) {
+        const pdfPage = await pdfDoc.getPage(1);
+        const viewport = pdfPage.getViewport({ scale: 1 });
+
+        const { canvasFactory } = pdfDoc;
+
+        const canvasAndCtx = canvasFactory.create(
+          viewport.width,
+          viewport.height
+        );
+        const renderTask = pdfPage.render({
+          canvas: canvasAndCtx.canvas,
+          viewport,
+        });
+        expect(renderTask).toBeInstanceOf(RenderTask);
+
+        await renderTask.promise;
+
+        const numPixels = { black: 0, white: 0, other: 0 };
+        for (const p of new Uint32Array(
+          canvasAndCtx.context.getImageData(
+            0,
+            0,
+            viewport.width,
+            viewport.height
+          ).data.buffer
+        )) {
+          if (p === BLACK) {
+            numPixels.black++;
+          } else if (p === WHITE) {
+            numPixels.white++;
+          } else {
+            numPixels.other++;
+          }
+        }
+        expect(numPixels.black).toBeGreaterThan(1000);
+        expect(numPixels.white).toBeGreaterThan(5000);
+        if (noOtherPixels) {
+          expect(numPixels.other).toEqual(0);
+        } else {
+          expect(numPixels.other).toBeGreaterThan(1000);
+        }
+
+        canvasFactory.destroy(canvasAndCtx);
+      }
+
+      // We need to re-use a single worker for both documents,
+      // and set `useWorkerFetch = false`, to trigger the bug.
+      const worker = isNodeJS ? null : new PDFWorker();
+
+      // PDF document with a JPEG 2000 image, triggering Wasm-decoding.
+      const loadingTask1 = getDocument(
+        buildGetDocumentParams("issue19326.pdf", {
+          useWorkerFetch: false,
+          worker,
+        })
+      );
+      const pdfDoc1 = await loadingTask1.promise;
+      await pdfDoc1.getDownloadInfo();
+
+      // PDF document without any images, but with path-rendering.
+      const loadingTask2 = getDocument(
+        buildGetDocumentParams("clippath.pdf", {
+          useWorkerFetch: false,
+          worker,
+        })
+      );
+      const pdfDoc2 = await loadingTask2.promise;
+      await pdfDoc2.getDownloadInfo();
+
+      await renderPage(pdfDoc2, /* noOtherPixels = */ true);
+      await loadingTask2.destroy();
+
+      await renderPage(pdfDoc1, /* noOtherPixels = */ false);
+      await loadingTask1.destroy();
+    });
+
+    it("should Wasm-decode images after extracting pages from PDF data, if multiple PDFs are parsed in one worker (PR 22186)", async function () {
+      if (isNodeJS) {
+        // Fake workers can reuse Wasm bytes cached by earlier tests.
+        pending("Worker is not supported in Node.js.");
+      }
+      // Share a worker and fetch Wasm through document message handlers.
+      const worker = new PDFWorker();
+
+      // This PDF contains a JPEG 2000 image.
+      const loadingTask1 = getDocument(
+        buildGetDocumentParams("issue19326.pdf", {
+          useWorkerFetch: false,
+          worker,
+        })
+      );
+      const pdfDoc1 = await loadingTask1.promise;
+
+      const loadingTask2 = getDocument(
+        buildGetDocumentParams("clippath.pdf", {
+          useWorkerFetch: false,
+          worker,
+        })
+      );
+      const pdfDoc2 = await loadingTask2.promise;
+
+      // Temporary extraction managers share their parent document's handler.
+      // Terminating them must preserve the parent's handler.
+      const pdfData = await DefaultFileReaderFactory.fetch({
+        path: TEST_PDFS_PATH + "doc_1_3_pages.pdf",
+      });
+      for (const pdfDoc of [pdfDoc1, pdfDoc2]) {
+        const data = await pdfDoc.extractPages([{ document: pdfData }]);
+        expect(data.length).toBeGreaterThan(0);
+      }
+      await loadingTask2.destroy();
+
+      // Check the Wasm request reaches pdfDoc1; JS fallback can hide failures.
+      const fetchSpy = spyOn(
+        pdfDoc1._transport.binaryDataFactory,
+        "fetch"
+      ).and.callThrough();
+
+      const pdfPage = await pdfDoc1.getPage(1);
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      const { canvasFactory } = pdfDoc1;
+      const canvasAndCtx = canvasFactory.create(
+        viewport.width,
+        viewport.height
+      );
+      const renderTask = pdfPage.render({
+        canvas: canvasAndCtx.canvas,
+        viewport,
+      });
+      await renderTask.promise;
+
+      expect(fetchSpy).toHaveBeenCalledWith({
+        kind: "wasmUrl",
+        filename: "openjpeg.wasm",
+      });
+
+      // The decoded image contributes pixels other than black and white.
+      const BLACK = FeatureTest.isLittleEndian ? 0xff000000 : 0x000000ff,
+        WHITE = 0xffffffff;
+      let numOtherPixels = 0;
+      for (const p of new Uint32Array(
+        canvasAndCtx.context.getImageData(0, 0, viewport.width, viewport.height)
+          .data.buffer
+      )) {
+        if (p !== BLACK && p !== WHITE) {
+          numOtherPixels++;
+        }
+      }
+      expect(numOtherPixels).toBeGreaterThan(1000);
+
+      canvasFactory.destroy(canvasAndCtx);
+      await loadingTask1.destroy();
+      worker.destroy();
     });
   });
 
@@ -6228,6 +8045,100 @@ have written that much by now. So, here’s to squashing bugs.`);
 
       await loadingTask.destroy();
     });
+
+    it("should destroy document during a hanging range request (issue 22051)", async function () {
+      const initialDataLength = 80000; // Larger than `rangeChunkSize`, since otherwise it's pretty pointless.
+      const subArrays = [];
+      let fetches = 0;
+
+      const data = await dataPromise;
+      const dataLength = data.length;
+      const initialData = new Uint8Array(data.subarray(0, initialDataLength));
+      subArrays.push(initialData);
+
+      const transport = new PDFDataRangeTransport(
+        dataLength,
+        initialData,
+        /* progressiveDone = */ undefined,
+        /* contentDispositionFilename = */ "aaa.pdf"
+      );
+      transport.requestDataRange = async (begin, end) => {
+        fetches++;
+        if (fetches > 3) {
+          await loadingTask.destroy();
+          return;
+        }
+        waitSome(() => {
+          const chunk = new Uint8Array(data.subarray(begin, end));
+          subArrays.push(chunk);
+
+          transport.onDataRange(begin, chunk);
+        });
+      };
+
+      const loadingTask = getDocument({
+        range: transport,
+        rangeChunkSize: 65536,
+      });
+
+      const pdfDocument = await loadingTask.promise;
+      expect(pdfDocument.numPages).toEqual(14);
+
+      await expectAsync(pdfDocument.getPage(10)).toBeRejectedWithError(
+        AbortException,
+        "Worker was terminated."
+      );
+
+      expect(fetches).toEqual(4);
+    });
+
+    it("should destroy document during a pending range request, with auto-fetching enabled", async function () {
+      const initialDataLength = 80000; // Larger than `rangeChunkSize`, since otherwise it's pretty pointless.
+      const subArrays = [];
+      let fetches = 0;
+      const abortCapability = Promise.withResolvers();
+      let loaded = false;
+
+      const data = await dataPromise;
+      const dataLength = data.length;
+      const initialData = new Uint8Array(data.subarray(0, initialDataLength));
+      subArrays.push(initialData);
+
+      const transport = new PDFDataRangeTransport(
+        dataLength,
+        initialData,
+        /* progressiveDone = */ undefined,
+        /* contentDispositionFilename = */ "aaa.pdf"
+      );
+      transport.requestDataRange = async (begin, end) => {
+        fetches++;
+        if (loaded) {
+          abortCapability.resolve();
+          return;
+        }
+        waitSome(() => {
+          const chunk = new Uint8Array(data.subarray(begin, end));
+          subArrays.push(chunk);
+
+          transport.onDataRange(begin, chunk);
+        });
+      };
+
+      const loadingTask = getDocument({
+        range: transport,
+        rangeChunkSize: 65536,
+        disableStream: true,
+      });
+
+      const pdfDocument = await loadingTask.promise;
+      expect(pdfDocument.numPages).toEqual(14);
+
+      loaded = true;
+      await abortCapability.promise;
+      await loadingTask.destroy();
+
+      expect(fetches).toEqual(6);
+    });
   });
 
   describe("Annotations", function () {
@@ -6492,6 +8403,71 @@ small scripts as well as for`);
         await loadingTask.destroy();
       });
 
+      it("extracts pages from a document using several crypt filters", async function () {
+        // Streams use /StdCF (AESV2), strings /RC4CF (V2) and embedded files
+        // /Identity. Some streams have an explicit /Crypt filter.
+        const loadingTask = getDocument(
+          buildGetDocumentParams("crypt_filters.pdf")
+        );
+        const pdfDoc = await loadingTask.promise;
+        const extractedData = await pdfDoc.extractPages([{ document: null }]);
+        const mergedData = await pdfDoc.extractPages([
+          { document: null },
+          {
+            document: assemblePdf([
+              "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+              "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+              "3 0 obj\n<< /Type /Page /Parent 2 0 R " +
+                "/MediaBox [0 0 100 100] >>\nendobj\n",
+            ]),
+          },
+        ]);
+        await loadingTask.destroy();
+
+        // The encryption is only kept when there is a single source document.
+        for (const [context, data, isEncrypted] of [
+          ["extract", extractedData, true],
+          ["merge", mergedData, false],
+        ]) {
+          expect(countMarker(data, "/Encrypt"))
+            .withContext(context)
+            .toEqual(isEncrypted ? 1 : 0);
+          // The explicit /Crypt filters are removed with the encryption.
+          expect(
+            countMarker(data, "/Filter /Crypt") + countMarker(data, "[/Crypt")
+          )
+            .withContext(context)
+            .toEqual(isEncrypted ? 5 : 0);
+
+          const newLoadingTask = getDocument({ data });
+          const newPdfDoc = await newLoadingTask.promise;
+          const page = await newPdfDoc.getPage(1);
+          const { items } = await page.getTextContent();
+          expect(items.map(({ str }) => str).filter(Boolean))
+            .withContext(context)
+            .toEqual([
+              "Content stream: /StmF /StdCF, AESV2",
+              "Form XObject: /Crypt /RC4CF, V2",
+              "Form XObject: /Crypt then /FlateDecode, /Identity",
+              "Form XObject: /Crypt, default /Identity",
+              "Images: /StmF /StdCF and /Crypt /RC4CF",
+            ]);
+          const fieldObjects = await newPdfDoc.getFieldObjects();
+          expect(fieldObjects.get("field")[0].value)
+            .withContext(context)
+            .toEqual("Field value: /StrF /RC4CF, V2");
+          for (const [id, content] of [
+            ["a.txt", "Embedded file: /EFF /Identity"],
+            ["b.txt", "Embedded file: /Crypt /StdCF"],
+          ]) {
+            expect(bytesToString(await newPdfDoc.getAttachmentContent(id)))
+              .withContext(`${context}: ${id}`)
+              .toEqual(content);
+          }
+          await newLoadingTask.destroy();
+        }
+      });
+
       it("clones shared indirect objects reached concurrently only once", async function () {
         const pdfData = assemblePdf([
           "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
@@ -6512,6 +8488,117 @@ small scripts as well as for`);
         const newPdfDoc = await newLoadingTask.promise;
         expect(newPdfDoc.numPages).toEqual(1);
         await newPdfDoc.getPage(1);
+        await newLoadingTask.destroy();
+      });
+
+      it("serializes indirect strings outside of object streams", async function () {
+        const alt = "Hello (world)\\ with a newline\n";
+        const password = "123456";
+        // R=3 parameters from crypto_spec.js (dict1, fileId1).
+        const fileId = "\xf6\xc6\xaf\x17\xf3rR\x8dRM\x9a\x80\xd1\xef\xdf\x18";
+        const fileIdHex = stringToBytes(fileId).toHex();
+        const encryptDict =
+          "<< /Filter /Standard /V 2 /Length 128 /R 3 /P -1028 " +
+          "/O <80c30496916f20736c3ae61b135491f20d5612e3ff5ebbe9564fd86b9aca7c5d> " +
+          "/U <6a0c8d3e591900bc6a647d91bdaa001800000000000000000000000000000000> >>";
+
+        for (const encrypted of [false, true]) {
+          const ctx = encrypted ? "encrypted" : "unencrypted";
+          let value = alt;
+          let trailerEntries = "";
+          if (encrypted) {
+            const parser = new Parser({
+              lexer: new Lexer(new StringStream(encryptDict)),
+            });
+            const encrypt = new CipherTransformFactory(
+              parser.getObj(),
+              fileId,
+              password
+            );
+            value = encrypt.createCipherTransform(6, 0).encryptString(alt);
+            trailerEntries = `/Encrypt 8 0 R /ID [<${fileIdHex}> <${fileIdHex}>] `;
+          }
+          const objects = [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R " +
+              "/StructTreeRoot 4 0 R >>\nendobj\n",
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /StructParents 0 " +
+              "/MediaBox [0 0 100 100] >>\nendobj\n",
+            "4 0 obj\n<< /Type /StructTreeRoot /K [5 0 R] " +
+              "/ParentTree 7 0 R /ParentTreeNextKey 1 >>\nendobj\n",
+            // This /Alt string is copied after page object streams are built.
+            "5 0 obj\n<< /Type /StructElem /S /Figure /P 4 0 R /Pg 3 0 R " +
+              "/Alt 6 0 R /K 0 >>\nendobj\n",
+            `6 0 obj\n<${stringToBytes(value).toHex()}>\nendobj\n`,
+            "7 0 obj\n<< /Nums [0 [5 0 R]] >>\nendobj\n",
+          ];
+          if (encrypted) {
+            objects.push(`8 0 obj\n${encryptDict}\nendobj\n`);
+          }
+          const loadingTask = getDocument({
+            data: assemblePdf(objects, trailerEntries),
+            password,
+          });
+          const pdfDoc = await loadingTask.promise;
+          const page = await pdfDoc.getPage(1);
+          expect((await page.getStructTree()).children[0].alt)
+            .withContext(ctx)
+            .toEqual(alt);
+          const data = await pdfDoc.extractPages([{ document: null }]);
+          expect(countMarker(data, "/Encrypt"))
+            .withContext(ctx)
+            .toEqual(encrypted ? 1 : 0);
+          expect(countMarker(data, "Hello"))
+            .withContext(ctx)
+            .toEqual(encrypted ? 0 : 1);
+          await loadingTask.destroy();
+
+          const newLoadingTask = getDocument({ data, password });
+          const newPdfDoc = await newLoadingTask.promise;
+          expect(newPdfDoc.numPages).withContext(ctx).toEqual(1);
+          const newPage = await newPdfDoc.getPage(1);
+          const tree = await newPage.getStructTree();
+          expect(tree.children.length).withContext(ctx).toEqual(1);
+          expect(tree.children[0].role).withContext(ctx).toEqual("Figure");
+          expect(tree.children[0].alt).withContext(ctx).toEqual(alt);
+          await newLoadingTask.destroy();
+        }
+      });
+
+      it("drops the conformance declarations from the document info", async function () {
+        const loadingTask = getDocument({
+          data: assemblePdf(
+            [
+              "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+              "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+              "3 0 obj\n<< /Type /Page /Parent 2 0 R " +
+                "/MediaBox [0 0 100 100] >>\nendobj\n",
+              "4 0 obj\n<< /Title (Test) /GTS_PDFXVersion (PDF/X-4) " +
+                "/GTS_PDFXConformance (PDF/X-1a:2001) " +
+                "/ISO_PDFEVersion (PDF/E-1) /Custom (Value) >>\nendobj\n",
+            ],
+            "/Info 4 0 R "
+          ),
+        });
+        const pdfDoc = await loadingTask.promise;
+        const { info } = await pdfDoc.getMetadata();
+        expect(info.Custom).toEqual(
+          new Map([
+            ["GTS_PDFXVersion", "PDF/X-4"],
+            ["GTS_PDFXConformance", "PDF/X-1a:2001"],
+            ["ISO_PDFEVersion", "PDF/E-1"],
+            ["Custom", "Value"],
+          ])
+        );
+
+        const data = await pdfDoc.extractPages([{ document: null }]);
+        await loadingTask.destroy();
+
+        const newLoadingTask = getDocument({ data });
+        const newPdfDoc = await newLoadingTask.promise;
+        const { info: newInfo } = await newPdfDoc.getMetadata();
+        expect(newInfo.Title).toEqual("Test");
+        expect(newInfo.Custom).toEqual(new Map([["Custom", "Value"]]));
         await newLoadingTask.destroy();
       });
 
@@ -6635,6 +8722,70 @@ small scripts as well as for`);
 
         await newLoadingTask.destroy();
         await loadingTask.destroy();
+      });
+
+      it("should skip invalid documents when merging PDFs", async function () {
+        const loadingTask = getDocument(
+          buildGetDocumentParams("doc_1_3_pages.pdf")
+        );
+        const pdfDoc = await loadingTask.promise;
+        const pdfData2 = await DefaultFileReaderFactory.fetch({
+          path: TEST_PDFS_PATH + "doc_2_3_pages.pdf",
+        });
+
+        const data = await pdfDoc.extractPages([
+          { document: null },
+          { document: stringToBytes("This is not a PDF file.") },
+          { document: pdfData2 },
+        ]);
+        const newLoadingTask = getDocument({ data });
+        const newPdfDoc = await newLoadingTask.promise;
+        expect(newPdfDoc.numPages).toEqual(6);
+
+        for (let i = 1; i <= 6; i++) {
+          const pdfPage = await newPdfDoc.getPage(i);
+          const { items: textItems } = await pdfPage.getTextContent();
+          expect(mergeText(textItems)).toEqual(
+            `Document ${Math.ceil(i / 3)}:Page ${((i - 1) % 3) + 1}`
+          );
+        }
+
+        await newLoadingTask.destroy();
+        await loadingTask.destroy();
+      });
+
+      it("should skip pure XFA documents when merging PDFs", async function () {
+        const xfaData = await DefaultFileReaderFactory.fetch({
+          path: TEST_PDFS_PATH + "xfa_issue14315.pdf",
+        });
+
+        for (const enableXfa of [false, true]) {
+          const loadingTask = getDocument(
+            buildGetDocumentParams("doc_1_3_pages.pdf", { enableXfa })
+          );
+          const pdfDoc = await loadingTask.promise;
+
+          const data = await pdfDoc.extractPages([
+            { document: null },
+            { document: xfaData },
+          ]);
+          const newLoadingTask = getDocument({ data });
+          const newPdfDoc = await newLoadingTask.promise;
+          expect(newPdfDoc.numPages)
+            .withContext(`enableXfa: ${enableXfa}`)
+            .toEqual(3);
+
+          for (let i = 1; i <= 3; i++) {
+            const pdfPage = await newPdfDoc.getPage(i);
+            const { items: textItems } = await pdfPage.getTextContent();
+            expect(mergeText(textItems))
+              .withContext(`enableXfa: ${enableXfa}, page ${i}`)
+              .toEqual(`Document 1:Page ${i}`);
+          }
+
+          await newLoadingTask.destroy();
+          await loadingTask.destroy();
+        }
       });
     });
 
@@ -7264,15 +9415,10 @@ small scripts as well as for`);
           ],
           role: "Root",
         });
-        const filterItems = item => {
-          if (item.type === "beginMarkedContentProps") {
-            return item.id;
-          }
-          if (item.str !== undefined) {
-            return item.str;
-          }
-          return null;
-        };
+        const filterItems = item =>
+          item.type === "beginMarkedContentProps"
+            ? item.id
+            : (item.str ?? null);
         let { items } = await pdfPage.getTextContent({
           includeMarkedContent: true,
           disableNormalization: true,
@@ -8105,6 +10251,154 @@ small scripts as well as for`);
         pdfDoc = await loadingTask.promise;
         const attachments = await pdfDoc.getAttachments();
         expect(Array.from(attachments.keys()).sort()).toEqual(["名", "名_1"]);
+        await loadingTask.destroy();
+      });
+
+      it("keeps the deleted trailing pages out after restoring the page order (issue 21971)", async function () {
+        let loadingTask = getDocument(
+          buildGetDocumentParams("three_pages_with_number.pdf")
+        );
+        let pdfDoc = await loadingTask.promise;
+        const { pagesMapper } = pdfDoc;
+
+        // Delete page 3, then swap the remaining pages twice to restore [1, 2].
+        pagesMapper.deletePages([3]);
+        pagesMapper.cleanSavedData();
+        pagesMapper.movePages(new Set([2]), [2], 0);
+        pagesMapper.movePages(new Set([2]), [2], 0);
+        expect(pagesMapper.getMapping()).toEqual(new Uint32Array([1, 2]));
+        expect(pagesMapper.hasBeenAltered()).toBeTrue();
+
+        const { pageInfos, copyLevels } = pagesMapper.getPageMappingForSaving();
+        const data = await pdfDoc.extractPages(pageInfos, copyLevels);
+        await loadingTask.destroy();
+
+        loadingTask = getDocument({ data });
+        pdfDoc = await loadingTask.promise;
+        expect(pdfDoc.numPages).toEqual(2);
+
+        for (let i = 1; i <= 2; i++) {
+          const pdfPage = await pdfDoc.getPage(i);
+          const { items: textItems } = await pdfPage.getTextContent();
+          expect(mergeText(textItems)).withContext(`Page ${i}`).toEqual(`${i}`);
+        }
+
+        await loadingTask.destroy();
+      });
+
+      it("drops the mapping when moving pages back to the original order", async function () {
+        const loadingTask = getDocument(
+          buildGetDocumentParams("three_pages_with_number.pdf")
+        );
+        const pdfDoc = await loadingTask.promise;
+        const { pagesMapper } = pdfDoc;
+
+        pagesMapper.movePages(new Set([3]), [3], 0);
+        expect(pagesMapper.hasBeenAltered()).toBeTrue();
+        pagesMapper.movePages(new Set([1]), [1], 3);
+        expect(pagesMapper.hasBeenAltered()).toBeFalse();
+
+        await loadingTask.destroy();
+      });
+
+      it("removes a deleted annotation and its popup when extracting pages", async function () {
+        let loadingTask = getDocument(
+          buildGetDocumentParams("highlight_popup.pdf")
+        );
+        let pdfDoc = await loadingTask.promise;
+        pdfDoc.annotationStorage.setValue("pdfjs_internal_editor_0", {
+          deleted: true,
+          id: "24R",
+          pageIndex: 0,
+          popupRef: "25R",
+        });
+
+        const data = await pdfDoc.extractPages([{ document: null }]);
+        await loadingTask.destroy();
+
+        loadingTask = getDocument({ data });
+        pdfDoc = await loadingTask.promise;
+        const pdfPage = await pdfDoc.getPage(1);
+        expect(await pdfPage.getAnnotations({ intent: "any" })).toEqual([]);
+
+        await loadingTask.destroy();
+      });
+
+      it("applies annotation edits when extracting pages, as when saving", async function () {
+        const getAnnotations = async method => {
+          let loadingTask = getDocument(
+            buildGetDocumentParams("issue14438.pdf")
+          );
+          let pdfDoc = await loadingTask.promise;
+          pdfDoc.annotationStorage.setValue("pdfjs_internal_editor_0", {
+            annotationType: AnnotationEditorType.FREETEXT,
+            rect: [12, 34, 56, 78],
+            rotation: 0,
+            fontSize: 10,
+            color: [0, 0, 0],
+            value: "Hello PDF.js World!",
+            pageIndex: 0,
+            id: "10R",
+          });
+          const data =
+            method === "saveDocument"
+              ? await pdfDoc.saveDocument()
+              : await pdfDoc.extractPages([{ document: null }]);
+          await loadingTask.destroy();
+
+          loadingTask = getDocument({ data });
+          pdfDoc = await loadingTask.promise;
+          const pdfPage = await pdfDoc.getPage(1);
+          const annotations = await pdfPage.getAnnotations({ intent: "any" });
+          await loadingTask.destroy();
+          return annotations.map(({ subtype, textContent }) => ({
+            subtype,
+            textContent,
+          }));
+        };
+
+        const annotations = await getAnnotations("extractPages");
+        expect(
+          annotations.filter(({ textContent }) => textContent?.length)
+        ).toEqual([
+          { subtype: "FreeText", textContent: ["Hello PDF.js World!"] },
+        ]);
+        expect(annotations).toEqual(await getAnnotations("saveDocument"));
+      });
+
+      it("reuses an edited annotation's popup when extracting pages", async function () {
+        let loadingTask = getDocument(
+          buildGetDocumentParams("highlight_popup.pdf")
+        );
+        let pdfDoc = await loadingTask.promise;
+        const originalPage = await pdfDoc.getPage(1);
+        const originalPopup = (await originalPage.getAnnotations()).find(
+          ({ annotationType }) => annotationType === AnnotationType.POPUP
+        );
+        pdfDoc.annotationStorage.setValue("pdfjs_internal_editor_0", {
+          annotationType: AnnotationEditorType.HIGHLIGHT,
+          id: "24R",
+          pageIndex: 0,
+          popup: { deleted: false, contents: "Hello" },
+          popupRef: "25R",
+        });
+
+        const data = await pdfDoc.extractPages([{ document: null }]);
+        await loadingTask.destroy();
+
+        loadingTask = getDocument({ data });
+        pdfDoc = await loadingTask.promise;
+        const pdfPage = await pdfDoc.getPage(1);
+        const annotations = await pdfPage.getAnnotations();
+
+        expect(annotations.length).toEqual(2);
+        const [highlight, popup] = annotations;
+        expect(highlight.annotationType).toEqual(AnnotationType.HIGHLIGHT);
+        expect(highlight.contentsObj.str).toEqual("Hello");
+        expect(highlight.popupRef).toEqual(popup.id);
+        expect(popup.annotationType).toEqual(AnnotationType.POPUP);
+        expect(popup.rect).toEqual(originalPopup.rect);
+
         await loadingTask.destroy();
       });
     });

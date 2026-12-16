@@ -31,6 +31,7 @@ import {
   normalizeFontName,
   recoverGlyphName,
   SEAC_ANALYSIS_ENABLED,
+  VERTICAL_ROTATED_CHARS,
 } from "./fonts_utils.js";
 import {
   getCharUnicodeCategory,
@@ -60,11 +61,13 @@ import {
 import { GlyfTable, pruneCompositeGlyphCycles } from "./glyf.js";
 import { IdentityToUnicodeMap, ToUnicodeMap } from "./to_unicode_map.js";
 import { CFFFont } from "./cff_font.js";
+import { CharCodeMap } from "./char_code_map.js";
 import { compileFontInfo } from "./obj_bin_transform_core.js";
 import { DataBuilder } from "./data_builder.js";
 import { FontRendererFactory } from "./font_renderer.js";
 import { getFontBasicMetrics } from "./metrics.js";
 import { getLookupTableFactory } from "./core_utils.js";
+import { MathClamp } from "../shared/math_clamp.js";
 import { OpenTypeFileBuilder } from "./opentype_file_builder.js";
 import { Stream } from "./stream.js";
 import { Type1Font } from "./type1_font.js";
@@ -80,16 +83,12 @@ const PRIVATE_USE_AREAS = [
 const PDF_GLYPH_SPACE_UNITS = 1000;
 
 const EXPORT_DATA_PROPERTIES = [
-  "ascent",
   "bbox",
   "black",
   "bold",
   // "charProcOperatorList" is handled separately, since it's not compiled.
   "cssFontInfo",
   "data",
-  "defaultVMetrics",
-  "defaultWidth",
-  "descent",
   "disableFontFace",
   "fallbackName",
   "fontExtraProperties",
@@ -98,36 +97,37 @@ const EXPORT_DATA_PROPERTIES = [
   "isType3Font",
   "italic",
   "loadedName",
-  "mimetype",
   "missingFile",
-  "name",
   "remeasure",
   "systemFontInfo",
   "vertical",
 ];
 
 const EXPORT_DATA_EXTRA_PROPERTIES = [
-  "cMap",
+  "ascent",
   "composite",
   "defaultEncoding",
+  "defaultVMetrics",
+  "defaultWidth",
+  "descent",
   "differences",
   "isMonospace",
   "isSerifFont",
   "isSymbolicFont",
+  "name",
   "seacMap",
   "subtype",
   "toFontChar",
-  "toUnicode",
   "type",
   "vmetrics",
   "widths",
 ];
 
 function adjustWidths(properties) {
-  if (!properties.fontMatrix) {
-    return;
-  }
-  if (properties.fontMatrix[0] === FONT_IDENTITY_MATRIX[0]) {
+  if (
+    !properties.fontMatrix ||
+    properties.fontMatrix[0] === FONT_IDENTITY_MATRIX[0]
+  ) {
     return;
   }
   // adjusting width to fontMatrix scale
@@ -170,7 +170,7 @@ function adjustTrueTypeToUnicode(properties, isSymbolicFont, nameRecords) {
   }
   const encoding = WinAnsiEncoding;
 
-  const toUnicode = [],
+  const toUnicode = new CharCodeMap(),
     glyphsUnicodeMap = getGlyphsUnicode();
   for (const charCode in encoding) {
     const glyphName = encoding[charCode];
@@ -181,11 +181,9 @@ function adjustTrueTypeToUnicode(properties, isSymbolicFont, nameRecords) {
     if (unicode === undefined) {
       continue;
     }
-    toUnicode[charCode] = String.fromCharCode(unicode);
+    toUnicode.set(+charCode, String.fromCharCode(unicode));
   }
-  if (toUnicode.length > 0) {
-    properties.toUnicode.amend(toUnicode);
-  }
+  properties.toUnicode.amend(toUnicode);
 }
 
 function adjustType1ToUnicode(properties, builtInEncoding) {
@@ -201,13 +199,13 @@ function adjustType1ToUnicode(properties, builtInEncoding) {
   if (properties.toUnicode instanceof IdentityToUnicodeMap) {
     return;
   }
-  const toUnicode = [],
+  const toUnicode = new CharCodeMap(),
     glyphsUnicodeMap = getGlyphsUnicode();
   for (const charCode in builtInEncoding) {
     if (properties.hasEncoding) {
       if (
         properties.baseEncodingName ||
-        properties.differences[charCode] !== undefined
+        properties.differences.has(+charCode)
       ) {
         continue; // The font dictionary has an `Encoding`/`Differences` entry.
       }
@@ -215,12 +213,10 @@ function adjustType1ToUnicode(properties, builtInEncoding) {
     const glyphName = builtInEncoding[charCode];
     const unicode = getUnicodeForGlyph(glyphName, glyphsUnicodeMap);
     if (unicode !== -1) {
-      toUnicode[charCode] = String.fromCharCode(unicode);
+      toUnicode.set(+charCode, String.fromCharCode(unicode));
     }
   }
-  if (toUnicode.length > 0) {
-    properties.toUnicode.amend(toUnicode);
-  }
+  properties.toUnicode.amend(toUnicode);
 }
 
 /**
@@ -228,26 +224,25 @@ function adjustType1ToUnicode(properties, builtInEncoding) {
  *       after e.g. `adjustType1ToUnicode` has run, to prevent any issues.
  */
 function amendFallbackToUnicode(properties) {
-  if (!properties.fallbackToUnicode) {
+  if (
+    !properties.fallbackToUnicode ||
+    properties.toUnicode instanceof IdentityToUnicodeMap
+  ) {
     return;
   }
-  if (properties.toUnicode instanceof IdentityToUnicodeMap) {
-    return;
-  }
-  const toUnicode = [];
-  for (const charCode in properties.fallbackToUnicode) {
+  const toUnicode = new CharCodeMap();
+  properties.fallbackToUnicode.forEach((charCode, entry) => {
     if (properties.toUnicode.has(charCode)) {
-      continue; // The font dictionary has a `ToUnicode` entry.
+      return; // Preserve existing mappings.
     }
-    toUnicode[charCode] = properties.fallbackToUnicode[charCode];
-  }
-  if (toUnicode.length > 0) {
-    properties.toUnicode.amend(toUnicode);
-  }
+    toUnicode.set(charCode, entry);
+  });
+  properties.toUnicode.amend(toUnicode);
 }
 
 class Glyph {
   constructor(
+    fontExtraProperties,
     originalCharCode,
     fontChar,
     unicode,
@@ -256,9 +251,12 @@ class Glyph {
     vmetric,
     operatorListId,
     isSpace,
-    isInFont
+    isInFont,
+    isRotated
   ) {
-    this.originalCharCode = originalCharCode;
+    if (fontExtraProperties) {
+      this.originalCharCode = originalCharCode;
+    }
     this.fontChar = fontChar;
     this.unicode = unicode;
     this.accent = accent;
@@ -267,12 +265,13 @@ class Glyph {
     this.operatorListId = operatorListId;
     this.isSpace = isSpace;
     this.isInFont = isInFont;
+    this.isRotated = isRotated;
   }
 
   /**
    * This property, which is only used by `PartialEvaluator.getTextContent`,
    * is purposely made non-serializable.
-   * @type {Object}
+   * @type {object}
    */
   get category() {
     return shadow(
@@ -386,7 +385,7 @@ function getFontFileType(file, { type, subtype, composite }) {
 
 function applyStandardFontGlyphMap(map, glyphMap) {
   for (const charCode in glyphMap) {
-    map[+charCode] = glyphMap[charCode];
+    map.set(+charCode, glyphMap[charCode]);
   }
 }
 
@@ -406,18 +405,18 @@ const getSymbolGlyphIdEncoding = getLookupTableFactory(t => {
 }, /* useArray = */ true);
 
 function buildToFontChar(encoding, glyphsUnicodeMap, differences) {
-  const toFontChar = [];
+  const toFontChar = new Map();
   let unicode;
   for (let i = 0, ii = encoding.length; i < ii; i++) {
     unicode = getUnicodeForGlyph(encoding[i], glyphsUnicodeMap);
     if (unicode !== -1) {
-      toFontChar[i] = unicode;
+      toFontChar.set(i, unicode);
     }
   }
-  for (const charCode in differences) {
-    unicode = getUnicodeForGlyph(differences[charCode], glyphsUnicodeMap);
+  for (const [charCode, glyphName] of differences) {
+    unicode = getUnicodeForGlyph(glyphName, glyphsUnicodeMap);
     if (unicode !== -1) {
-      toFontChar[+charCode] = unicode;
+      toFontChar.set(charCode, unicode);
     }
   }
   return toFontChar;
@@ -451,21 +450,23 @@ function convertCidString(charCode, cid, shouldThrow = false) {
   return cid;
 }
 
+let LIGATURE_TO_UNICODE; // Lazily initialized, see below.
+
 /**
  * Rebuilds the char code to glyph ID map by moving all char codes to the
  * private use area. This is done to avoid issues with various problematic
  * unicode areas where either a glyph won't be drawn or is deformed by a
  * shaper.
- * @returns {Object} Two properties:
+ * @returns {object} Two properties:
  * 'toFontChar' - maps original char codes(the value that will be read
  * from commands such as show text) to the char codes that will be used in the
  * font that we build
  * 'charCodeToGlyphId' - maps the new font char codes to glyph ids
  */
 function adjustMapping(charCodeToGlyphId, hasGlyph, newGlyphZeroId, toUnicode) {
-  const newMap = Object.create(null);
+  const newMap = new Map();
   const toUnicodeExtraMap = new Map();
-  const toFontChar = [];
+  const toFontChar = new Map();
   const usedGlyphIds = new Set();
   let privateUseAreaIndex = 0;
   const privateUseOffetStart = PRIVATE_USE_AREAS[privateUseAreaIndex][0];
@@ -474,13 +475,10 @@ function adjustMapping(charCodeToGlyphId, hasGlyph, newGlyphZeroId, toUnicode) {
   const isInPrivateArea = code =>
     (PRIVATE_USE_AREAS[0][0] <= code && code <= PRIVATE_USE_AREAS[0][1]) ||
     (PRIVATE_USE_AREAS[1][0] <= code && code <= PRIVATE_USE_AREAS[1][1]);
-  let LIGATURE_TO_UNICODE = null;
 
-  for (const originalCharCode in charCodeToGlyphId) {
-    let glyphId = charCodeToGlyphId[originalCharCode];
-    // For missing glyphs don't create the mappings so the glyph isn't
-    // drawn.
-    if (!hasGlyph(glyphId)) {
+  for (const [charCode, gid] of charCodeToGlyphId) {
+    // For missing glyphs don't create the mappings so the glyph isn't drawn.
+    if (!hasGlyph(gid)) {
       continue;
     }
     if (nextAvailableFontCharCode > privateUseOffetEnd) {
@@ -493,9 +491,7 @@ function adjustMapping(charCodeToGlyphId, hasGlyph, newGlyphZeroId, toUnicode) {
       privateUseOffetEnd = PRIVATE_USE_AREAS[privateUseAreaIndex][1];
     }
     const fontCharCode = nextAvailableFontCharCode++;
-    if (glyphId === 0) {
-      glyphId = newGlyphZeroId;
-    }
+    const glyphId = gid === 0 ? newGlyphZeroId : gid;
 
     // Fix for bug 1778484:
     // The charcodes are moved into a private use area to fix some rendering
@@ -503,7 +499,7 @@ function adjustMapping(charCodeToGlyphId, hasGlyph, newGlyphZeroId, toUnicode) {
     // to PDF the generated font will contain wrong chars. We can avoid that by
     // adding the unicode to the cmap and the print backend will then map the
     // glyph ids to the correct unicode.
-    let unicode = toUnicode.get(originalCharCode);
+    let unicode = toUnicode.get(charCode);
     if (typeof unicode === "string") {
       if (unicode.length === 1) {
         unicode = unicode.codePointAt(0);
@@ -528,8 +524,8 @@ function adjustMapping(charCodeToGlyphId, hasGlyph, newGlyphZeroId, toUnicode) {
       usedGlyphIds.add(glyphId);
     }
 
-    newMap[fontCharCode] = glyphId;
-    toFontChar[originalCharCode] = fontCharCode;
+    newMap.set(fontCharCode, glyphId);
+    toFontChar.set(charCode, fontCharCode);
   }
   return {
     toFontChar,
@@ -539,16 +535,16 @@ function adjustMapping(charCodeToGlyphId, hasGlyph, newGlyphZeroId, toUnicode) {
   };
 }
 
-function getRanges(glyphs, toUnicodeExtraMap, numGlyphs) {
+function getRanges(charCodeToGlyphId, toUnicodeExtraMap, numGlyphs) {
   // Array.sort() sorts by characters, not numerically, so convert to an
   // array of characters.
   const codes = [];
-  for (const charCode in glyphs) {
+  for (const [charCode, glyphId] of charCodeToGlyphId) {
     // Remove an invalid glyph ID mappings to make OTS happy.
-    if (glyphs[charCode] >= numGlyphs) {
+    if (glyphId >= numGlyphs) {
       continue;
     }
-    codes.push({ fontCharCode: charCode | 0, glyphId: glyphs[charCode] });
+    codes.push({ fontCharCode: charCode, glyphId });
   }
   if (toUnicodeExtraMap) {
     for (const [unicode, glyphId] of toUnicodeExtraMap) {
@@ -587,11 +583,11 @@ function getRanges(glyphs, toUnicodeExtraMap, numGlyphs) {
   return ranges;
 }
 
-function createCmapTable(glyphs, toUnicodeExtraMap, numGlyphs) {
-  const ranges = getRanges(glyphs, toUnicodeExtraMap, numGlyphs);
+function createCmapTable(charCodeToGlyphId, toUnicodeExtraMap, numGlyphs) {
+  const ranges = getRanges(charCodeToGlyphId, toUnicodeExtraMap, numGlyphs);
   const hasNonBmp = ranges.at(-1)[1] > 0xffff;
 
-  let i, ii, j, jj;
+  let i, j, jj;
   for (i = ranges.length - 1; i >= 0; --i) {
     if (ranges[i][0] <= 0xffff) {
       break;
@@ -620,7 +616,7 @@ function createCmapTable(glyphs, toUnicodeExtraMap, numGlyphs) {
   // (see below) and skip the format 4 one altogether.
   let format4Overflow = false;
 
-  for (i = 0, ii = bmpLength; i < ii; i++) {
+  for (i = 0; i < bmpLength; i++) {
     const [start, end, codes] = ranges[i];
     startCount.setInt16(start);
     endCount.setInt16(end);
@@ -797,7 +793,7 @@ function validateOS2Table(os2, file) {
   return true;
 }
 
-function createOS2Table(properties, charstrings, override) {
+function createOS2Table(properties, charCodeToGlyphId, override) {
   override ||= {
     unitsPerEm: 0,
     yMax: 0,
@@ -815,9 +811,8 @@ function createOS2Table(properties, charstrings, override) {
   let lastCharIndex = 0;
   let position = -1;
 
-  if (charstrings) {
-    for (let code in charstrings) {
-      code |= 0;
+  if (charCodeToGlyphId) {
+    for (const code of charCodeToGlyphId.keys()) {
       if (firstCharIndex > code || !firstCharIndex) {
         firstCharIndex = code;
       }
@@ -1058,10 +1053,11 @@ class Font {
 
   charProcOperatorList;
 
+  toFontChar = new Map();
+
   constructor(name, file, properties, evaluatorOptions) {
     this.name = name;
     this.psName = null;
-    this.mimetype = null;
     this.disableFontFace = evaluatorOptions.disableFontFace;
     this.fontExtraProperties = evaluatorOptions.fontExtraProperties;
 
@@ -1127,14 +1123,14 @@ class Font {
     this.fontMatrix = properties.fontMatrix;
     this.bbox = properties.bbox;
     this.defaultEncoding = properties.defaultEncoding;
-
     this.toUnicode = properties.toUnicode;
-    this.toFontChar = [];
 
     if (properties.type === "Type3") {
       for (let charCode = 0; charCode < 256; charCode++) {
-        this.toFontChar[charCode] =
-          this.differences[charCode] || properties.defaultEncoding[charCode];
+        this.toFontChar.set(
+          charCode,
+          this.differences.get(charCode) || properties.defaultEncoding[charCode]
+        );
       }
       return;
     }
@@ -1176,8 +1172,6 @@ class Font {
         /* falls through */
         case "Type1":
         case "CIDFontType0":
-          this.mimetype = "font/opentype";
-
           const cff =
             subtype === "Type1C" || subtype === "CIDFontType0C"
               ? new CFFFont(file, properties)
@@ -1192,8 +1186,6 @@ class Font {
         case "OpenType":
         case "TrueType":
         case "CIDFontType2":
-          this.mimetype = "font/opentype";
-
           // Repair the TrueType file. It is can be damaged in the point of
           // view of the sanitizer
           data = this.checkAndRepair(name, file, properties);
@@ -1305,7 +1297,7 @@ class Font {
       const cidToGidMap = properties.cidToGidMap;
       // Standard fonts might be embedded as CID font without glyph mapping.
       // Building one based on GlyphMapForStandardFonts.
-      const map = [];
+      const map = new Map();
       if (/Trebuchet/i.test(name)) {
         // TrebuchetMS doesn't share the glyph ordering of the standard fonts,
         // hence using the latter would map e.g. "š" to "ž" (issue 21713).
@@ -1327,35 +1319,41 @@ class Font {
       // Always update the glyph mapping with the `cidToGidMap` when it exists
       // (fixes issue12418_reduced.pdf).
       if (cidToGidMap) {
-        for (const charCode in map) {
-          const cid = map[charCode];
-          if (cidToGidMap[cid] !== undefined) {
-            map[+charCode] = cidToGidMap[cid];
+        for (const [charCode, cid] of map) {
+          if (cidToGidMap.has(cid)) {
+            map.set(charCode, cidToGidMap.get(cid));
           }
         }
-        // When the /CIDToGIDMap is "incomplete", fallback to the included
-        // /ToUnicode-map regardless of its encoding (fixes issue11915.pdf).
+        // Fall back to the included identity /ToUnicode-map for an incomplete
+        // /CIDToGIDMap (issue11915.pdf).
+        //
+        // Removing an entry makes `_charToGlyph` fall back to its char code.
+        // For non-embedded fonts, `isInFont` does not prevent rendering.
+        // Iterate `map` since deleting entries it doesn't contain is a no-op.
         if (
-          cidToGidMap.length !== this.toUnicode.length &&
+          cidToGidMap.size !== this.toUnicode.size &&
           properties.hasIncludedToUnicodeMap &&
           this.toUnicode instanceof IdentityToUnicodeMap
         ) {
-          this.toUnicode.forEach(function (charCode, unicodeCharCode) {
-            const cid = map[charCode];
-            if (cidToGidMap[cid] === undefined) {
-              map[+charCode] = unicodeCharCode;
+          for (const [charCode, cid] of map) {
+            if (!cidToGidMap.has(cid) && this.toUnicode.has(charCode)) {
+              map.delete(charCode);
             }
-          });
+          }
         }
       }
 
       if (!(this.toUnicode instanceof IdentityToUnicodeMap)) {
-        this.toUnicode.forEach(function (charCode, unicodeCharCode) {
-          map[+charCode] = unicodeCharCode;
+        this.toUnicode.forEach((charCode, unicodeCharCode) => {
+          map.set(charCode, unicodeCharCode);
         });
       }
       this.toFontChar = map;
-      this.toUnicode = new ToUnicodeMap(map);
+      const toUnicode = new CharCodeMap();
+      for (const [charCode, fontCharCode] of map) {
+        toUnicode.set(charCode, fontCharCode);
+      }
+      this.toUnicode = new ToUnicodeMap(toUnicode);
     } else if (/Symbol/i.test(fontName)) {
       // The non-embedded SymbolMT font in issue 21523 uses Identity encoding
       // and an Identity CIDToGIDMap, hence its CIDs are glyph ids.
@@ -1385,24 +1383,24 @@ class Font {
         !this.cidEncoding.startsWith("Identity-") &&
         !(this.toUnicode instanceof IdentityToUnicodeMap)
       ) {
-        this.toUnicode.forEach(function (charCode, unicodeCharCode) {
-          map[+charCode] = unicodeCharCode;
+        this.toUnicode.forEach((charCode, unicodeCharCode) => {
+          map.set(charCode, unicodeCharCode);
         });
       }
       this.toFontChar = map;
     } else {
       const glyphsUnicodeMap = getGlyphsUnicode();
-      const map = [];
+      const map = new Map();
       this.toUnicode.forEach((charCode, unicodeCharCode) => {
         if (!this.composite) {
           const glyphName =
-            this.differences[charCode] || this.defaultEncoding[charCode];
+            this.differences.get(charCode) || this.defaultEncoding[charCode];
           const unicode = getUnicodeForGlyph(glyphName, glyphsUnicodeMap);
           if (unicode !== -1) {
             unicodeCharCode = unicode;
           }
         }
-        map[+charCode] = unicodeCharCode;
+        map.set(charCode, unicodeCharCode);
       });
 
       // Attempt to improve the glyph mapping for (some) composite fonts that
@@ -1604,7 +1602,7 @@ class Font {
      * Read the appropriate subtable from the cmap according to 9.6.6.4 from
      * PDF spec
      */
-    function readCmapTable(cmap, file, isSymbolicFont, hasEncoding) {
+    function readCmapTable(cmap, file, isSymbolicFont, hasEncoding, numGlyphs) {
       if (!cmap) {
         warn("No cmap table available.");
         return {
@@ -1863,17 +1861,37 @@ class Font {
           });
         }
       } else if (format === 12) {
-        file.skip(2 + 4 + 4); // reserved + length + language
+        file.skip(2); // reserved
+        const length = file.getInt32() >>> 0;
+        file.skip(4); // language
 
-        const nGroups = file.getInt32() >>> 0;
-        for (j = 0; j < nGroups; j++) {
+        // The header is 16 bytes; each group is 12 bytes. Bound the count by
+        // both the declared length and the remaining stream bytes.
+        const nGroups = MathClamp(
+          file.getInt32() >>> 0,
+          0,
+          Math.min(((length - 16) / 12) | 0, ((file.end - file.pos) / 12) | 0)
+        );
+        // Stop after exceeding Unicode's 0x110000 code points, allowing the
+        // last group to finish. This bounds expansion of overlapping groups.
+        for (j = 0; j < nGroups && mappings.length <= 0x110000; j++) {
           const startCharCode = file.getInt32() >>> 0;
           const endCharCode = file.getInt32() >>> 0;
           let glyphCode = file.getInt32() >>> 0;
 
+          // Restrict glyph IDs to [0, numGlyphs) and char codes to Unicode.
+          const lastCharCode =
+            glyphCode < numGlyphs
+              ? Math.min(
+                  endCharCode,
+                  startCharCode + (numGlyphs - glyphCode - 1),
+                  0x10ffff
+                )
+              : startCharCode - 1;
+
           for (
             let charCode = startCharCode;
-            charCode <= endCharCode;
+            charCode <= lastCharCode;
             charCode++
           ) {
             mappings.push({
@@ -2267,7 +2285,8 @@ class Font {
         locaEntries,
         numGlyphs
       );
-      const missingGlyphs = Object.create(null);
+      // Glyph IDs are in [0, numGlyphs), so use one byte per glyph.
+      const missingGlyphs = new Uint8Array(numGlyphs);
       let writeOffset = 0;
       itemEncode(locaData, 0, writeOffset);
       for (i = 0, j = itemSize; i < numGlyphs; i++, j += itemSize) {
@@ -2283,7 +2302,7 @@ class Font {
             );
         const newLength = glyphProfile.length;
         if (newLength === 0) {
-          missingGlyphs[i] = true;
+          missingGlyphs[i] = 1;
         }
         if (glyphProfile.sizeOfInstructions > maxSizeOfInstructions) {
           maxSizeOfInstructions = glyphProfile.sizeOfInstructions;
@@ -2963,7 +2982,7 @@ class Font {
 
     sanitizeHead(tables.head, numGlyphs, isTrueType ? tables.loca.length : 0);
 
-    let missingGlyphs = Object.create(null);
+    let missingGlyphs = null;
     if (isTrueType) {
       const glyphsInfo = sanitizeGlyphLocations(
         tables.loca,
@@ -3028,33 +3047,28 @@ class Font {
       data: createPostTable(properties),
     };
 
-    const charCodeToGlyphId = Object.create(null);
+    const charCodeToGlyphId = new Map();
 
     // Helper function to try to skip mapping of empty glyphs.
     function hasGlyph(glyphId) {
-      return !missingGlyphs[glyphId];
+      return !missingGlyphs?.[glyphId];
     }
 
     if (properties.composite) {
-      const cidToGidMap = properties.cidToGidMap || [];
-      const isCidToGidMapEmpty = cidToGidMap.length === 0;
+      const { cidToGidMap, cMap } = properties;
+      const isCidToGidMapEmpty = !cidToGidMap?.size;
 
-      properties.cMap.forEach(function (charCode, cid) {
+      cMap.forEach((charCode, cid) => {
         if (typeof cid === "string") {
           cid = convertCidString(charCode, cid, /* shouldThrow = */ true);
         }
         if (cid > 0xffff) {
           throw new FormatError("Max size of CID is 65,535");
         }
-        let glyphId = -1;
-        if (isCidToGidMapEmpty) {
-          glyphId = cid;
-        } else if (cidToGidMap[cid] !== undefined) {
-          glyphId = cidToGidMap[cid];
-        }
+        const glyphId = isCidToGidMapEmpty ? cid : (cidToGidMap.get(cid) ?? -1);
 
         if (glyphId >= 0 && glyphId < numGlyphs && hasGlyph(glyphId)) {
-          charCodeToGlyphId[charCode] = glyphId;
+          charCodeToGlyphId.set(charCode, glyphId);
         }
       });
     } else {
@@ -3064,7 +3078,8 @@ class Font {
         tables.cmap,
         font,
         this.isSymbolicFont,
-        properties.hasEncoding
+        properties.hasEncoding,
+        numGlyphs
       );
       const cmapPlatformId = cmapTable.platformId;
       const cmapEncodingId = cmapTable.encodingId;
@@ -3090,8 +3105,8 @@ class Font {
         const glyphsUnicodeMap = getGlyphsUnicode();
         for (let charCode = 0; charCode < 256; charCode++) {
           let glyphName;
-          if (this.differences[charCode] !== undefined) {
-            glyphName = this.differences[charCode];
+          if (this.differences.has(charCode)) {
+            glyphName = this.differences.get(charCode);
           } else if (baseEncoding.length && baseEncoding[charCode] !== "") {
             glyphName = baseEncoding[charCode];
           } else {
@@ -3137,16 +3152,16 @@ class Font {
             if (mapping.charCode !== unicodeOrCharCode) {
               continue;
             }
-            charCodeToGlyphId[charCode] = mapping.glyphId;
+            charCodeToGlyphId.set(charCode, mapping.glyphId);
             break;
           }
         }
       } else if (cmapPlatformId === 0) {
         // Default Unicode semantics, use the charcodes as is.
         for (const mapping of cmapMappings) {
-          charCodeToGlyphId[mapping.charCode] = mapping.glyphId;
+          charCodeToGlyphId.set(mapping.charCode, mapping.glyphId);
         }
-        // Always prefer the BaseEncoding/Differences arrays, when they exist
+        // Always prefer the BaseEncoding/Differences entries, when they exist
         // (fixes issue13433.pdf).
         forcePostTable = true;
       } else if (cmapPlatformId === 3 && cmapEncodingId === 0) {
@@ -3163,32 +3178,32 @@ class Font {
           if (charCode >= 0xf000 && charCode <= 0xf0ff) {
             charCode &= 0xff;
           }
-          charCodeToGlyphId[charCode] = mapping.glyphId;
+          charCodeToGlyphId.set(charCode, mapping.glyphId);
         }
       } else {
         // When there is only a (1, 0) cmap table, the char code is a single
         // byte and it is used directly as the char code.
         for (const mapping of cmapMappings) {
-          charCodeToGlyphId[mapping.charCode] = mapping.glyphId;
+          charCodeToGlyphId.set(mapping.charCode, mapping.glyphId);
         }
       }
 
       // Last, try to map any missing charcodes using the post table.
       if (
         properties.glyphNames &&
-        (baseEncoding.length || this.differences.length)
+        (baseEncoding.length || this.differences.size)
       ) {
         for (let i = 0; i < 256; ++i) {
-          if (!forcePostTable && charCodeToGlyphId[i] !== undefined) {
+          if (!forcePostTable && charCodeToGlyphId.has(i)) {
             continue;
           }
-          const glyphName = this.differences[i] || baseEncoding[i];
+          const glyphName = this.differences.get(i) || baseEncoding[i];
           if (!glyphName) {
             continue;
           }
           const glyphId = properties.glyphNames.indexOf(glyphName);
           if (glyphId > 0 && hasGlyph(glyphId)) {
-            charCodeToGlyphId[i] = glyphId;
+            charCodeToGlyphId.set(i, glyphId);
           }
         }
       }
@@ -3204,16 +3219,16 @@ class Font {
       // never be rendered.
       if (
         !properties.isInternalFont &&
-        charCodeToGlyphId[0] === undefined &&
+        !charCodeToGlyphId.has(0) &&
         hasGlyph(0)
       ) {
-        charCodeToGlyphId[0] = 0;
+        charCodeToGlyphId.set(0, 0);
       }
     }
 
-    if (charCodeToGlyphId.length === 0) {
+    if (!charCodeToGlyphId.size) {
       // defines at least one glyph
-      charCodeToGlyphId[0] = 0;
+      charCodeToGlyphId.set(0, 0);
     }
 
     // Typically glyph 0 is duplicated and the mapping must be updated, but if
@@ -3291,10 +3306,15 @@ class Font {
       adjustType1ToUnicode(properties, properties.builtInEncoding);
     }
 
-    // Type 1 fonts have a notdef inserted at the beginning, so glyph 0
-    // becomes glyph 1. In a CFF font glyph 0 is appended to the end of the
-    // char strings.
-    const glyphZeroId = font instanceof CFFFont ? font.numGlyphs - 1 : 1;
+    // Glyph 0 is reserved for .notdef, hence characters using glyph 0 must be
+    // mapped to a copy of it:
+    //  - Type 1 fonts have a .notdef inserted at the beginning, so glyph 0
+    //    becomes glyph 1.
+    //  - CFF fonts get a copy of glyph 0 appended to the char strings or, when
+    //    the font is full, written over an empty glyph (see
+    //    `CFF.duplicateFirstGlyph`). `CFFFont.glyphZeroId` is the ID of that
+    //    copy, or 0 if no slot was available.
+    const glyphZeroId = font instanceof CFFFont ? font.glyphZeroId : 1;
     const mapping = font.getGlyphMapping(properties);
     let newMapping = null;
     let newCharCodeToGlyphId = mapping;
@@ -3313,37 +3333,36 @@ class Font {
       newCharCodeToGlyphId = newMapping.charCodeToGlyphId;
       toUnicodeExtraMap = newMapping.toUnicodeExtraMap;
     }
-    const numGlyphs = font.numGlyphs;
+    const { numGlyphs, seacs } = font;
 
     function getCharCodes(charCodeToGlyphId, glyphId) {
       let charCodes = null;
-      for (const charCode in charCodeToGlyphId) {
-        if (glyphId === charCodeToGlyphId[charCode]) {
-          (charCodes ||= []).push(charCode | 0);
+      for (const [charCode, gid] of charCodeToGlyphId) {
+        if (glyphId === gid) {
+          (charCodes ??= []).push(charCode);
         }
       }
       return charCodes;
     }
 
     function createCharCode(charCodeToGlyphId, glyphId) {
-      for (const charCode in charCodeToGlyphId) {
-        if (glyphId === charCodeToGlyphId[charCode]) {
-          return charCode | 0;
+      for (const [charCode, gid] of charCodeToGlyphId) {
+        if (glyphId === gid) {
+          return charCode;
         }
       }
-      newMapping.charCodeToGlyphId[newMapping.nextAvailableFontCharCode] =
-        glyphId;
+      newMapping.charCodeToGlyphId.set(
+        newMapping.nextAvailableFontCharCode,
+        glyphId
+      );
       return newMapping.nextAvailableFontCharCode++;
     }
 
-    const seacs = font.seacs;
-    if (newMapping && SEAC_ANALYSIS_ENABLED && seacs?.length) {
+    if (newMapping && SEAC_ANALYSIS_ENABLED && seacs?.size) {
       const matrix = properties.fontMatrix || FONT_IDENTITY_MATRIX;
       const charset = font.getCharset();
-      const seacMap = Object.create(null);
-      for (let glyphId in seacs) {
-        glyphId |= 0;
-        const seac = seacs[glyphId];
+      const seacMap = new Map();
+      for (const [glyphId, seac] of seacs) {
         const baseGlyphName = StandardEncoding[seac[2]];
         const accentGlyphName = StandardEncoding[seac[3]];
         const baseGlyphId = charset.indexOf(baseGlyphName);
@@ -3365,7 +3384,7 @@ class Font {
         for (const charCode of charCodes) {
           // Find a fontCharCode that maps to the base and accent glyphs.
           // If one doesn't exists, create it.
-          const charCodeToGlyphId = newMapping.charCodeToGlyphId;
+          const { charCodeToGlyphId } = newMapping;
           const baseFontCharCode = createCharCode(
             charCodeToGlyphId,
             baseGlyphId
@@ -3374,11 +3393,11 @@ class Font {
             charCodeToGlyphId,
             accentGlyphId
           );
-          seacMap[charCode] = {
+          seacMap.set(charCode, {
             baseFontCharCode,
             accentFontCharCode,
             accentOffset,
-          };
+          });
         }
       }
       properties.seacMap = seacMap;
@@ -3403,6 +3422,11 @@ class Font {
       "head",
       (function fontTableHead() {
         const dateArr = [0x00, 0x00, 0x00, 0x00, 0x9e, 0x0b, 0x7e, 0x27];
+        // The default xMin of 0 clips the accent in bug 1888084 on macOS.
+        // Extend the head bbox without shrinking the default extents.
+        const bbox = font.cff?.topDict.getByName("FontBBox") ?? properties.bbox;
+        const xMin = Math.min(Math.floor(bbox?.[0] || 0), 0);
+        const xMax = Math.max(Math.ceil(bbox?.[2] || 0), 0x0fff);
 
         const head = new DataBuilder({ exactLength: 54 });
         head.setArray([0x00, 0x01, 0x00, 0x00]); // Version number
@@ -3413,9 +3437,9 @@ class Font {
         head.setSafeInt16(unitsPerEm); // unitsPerEM
         head.setArray(dateArr); // creation date
         head.setArray(dateArr); // modifification date
-        head.skip(2); // xMin, skip redundant "\x00\x00"
+        head.setSafeInt16(xMin); // xMin
         head.setSafeInt16(properties.descent); // yMin
-        head.setArray([0x0f, 0xff]); // xMax
+        head.setSafeInt16(xMax); // xMax
         head.setSafeInt16(properties.ascent); // yMax
         head.setInt16(properties.italicAngle ? 2 : 0); // macStyle
         head.setArray([0x00, 0x11]); // lowestRecPPEM
@@ -3471,7 +3495,7 @@ class Font {
         // Fake .notdef (width=0 and lsb=0) first, skip redundant assignment.
         hmtx.skip(4);
 
-        for (let i = 1, ii = numGlyphs; i < ii; i++) {
+        for (let i = 1; i < numGlyphs; i++) {
           let width = 0;
           if (charstrings) {
             width = charstrings[i - 1].width || 0;
@@ -3570,20 +3594,25 @@ class Font {
     if (typeof width !== "number") {
       width = this.defaultWidth;
     }
-    const vmetric = this.vmetrics?.[widthCode] || this.defaultVMetrics;
+    let vmetric = this.vmetrics?.[widthCode];
+    if (!vmetric && this.defaultVMetrics) {
+      // Without a W2 entry, vx is half the glyph width (PDF 32000-1, 9.7.4.3).
+      const [w1y, , vy] = this.defaultVMetrics;
+      vmetric = [w1y, width * 0.5, vy];
+    }
 
     let unicode = this.toUnicode.get(charcode) || charcode;
     if (typeof unicode === "number") {
       unicode = String.fromCharCode(unicode);
     }
 
-    let isInFont = this.toFontChar[charcode] !== undefined;
+    let isInFont = this.toFontChar.has(charcode);
     // First try the toFontChar map, if it's not there then try falling
     // back to the char code.
-    fontCharCode = this.toFontChar[charcode] || charcode;
+    fontCharCode = this.toFontChar.get(charcode) || charcode;
     if (this.missingFile) {
       const glyphName =
-        this.differences[charcode] || this.defaultEncoding[charcode];
+        this.differences.get(charcode) || this.defaultEncoding[charcode];
       if (
         (glyphName === ".notdef" || glyphName === "") &&
         this.type === "Type1"
@@ -3596,7 +3625,9 @@ class Font {
           // Ensure that other relevant glyph properties are also updated
           // (fixes issue18059.pdf).
           width ||= this._spaceWidth;
-          unicode = String.fromCharCode(fontCharCode);
+          if (!this.toUnicode.has(charcode)) {
+            unicode = String.fromCharCode(fontCharCode);
+          }
         }
       }
       fontCharCode = mapSpecialUnicodeValues(fontCharCode);
@@ -3608,9 +3639,9 @@ class Font {
     }
 
     let accent = null;
-    if (this.seacMap?.[charcode]) {
+    const seac = this.seacMap?.get(charcode);
+    if (seac) {
       isInFont = true;
-      const seac = this.seacMap[charcode];
       fontCharCode = seac.baseFontCharCode;
       accent = {
         fontChar: String.fromCodePoint(seac.accentFontCharCode),
@@ -3627,14 +3658,24 @@ class Font {
       }
     }
 
-    if (this.missingFile && this.vertical && fontChar.length === 1) {
-      const vertical = getVerticalPresentationForm()[fontChar.charCodeAt(0)];
+    let isRotated = false;
+    if (
+      this.missingFile &&
+      this.vertical &&
+      fontChar.length === 1 &&
+      this.#hasVerticalVariant(charcode)
+    ) {
+      const charCode = fontChar.charCodeAt(0);
+      const vertical = getVerticalPresentationForm()[charCode];
       if (vertical) {
         fontChar = unicode = String.fromCharCode(vertical);
+      } else {
+        isRotated = VERTICAL_ROTATED_CHARS.has(charCode);
       }
     }
 
     glyph = new Glyph(
+      this.fontExtraProperties,
       charcode,
       fontChar,
       unicode,
@@ -3643,10 +3684,24 @@ class Font {
       vmetric,
       operatorListId,
       isSpace,
-      isInFont
+      isInFont,
+      isRotated
     );
     this.#glyphCache.set(charcode, glyph);
     return glyph;
+  }
+
+  #hasVerticalVariant(charcode) {
+    const { cMap } = this;
+    if (!cMap?.builtInCMap) {
+      return true;
+    }
+    // Compare CIDs with the horizontal base, when present.
+    let { useCMap } = cMap;
+    while (useCMap?.vertical) {
+      useCMap = useCMap.useCMap;
+    }
+    return !useCMap || cMap.lookup(charcode) !== useCMap.lookup(charcode);
   }
 
   charsToGlyphs(chars) {
@@ -3689,7 +3744,7 @@ class Font {
 
   /**
    * Chars can have different sizes (depends on the encoding).
-   * @param {String} a string encoded with font encoding.
+   * @param {string} chars - A string encoded with font encoding.
    * @returns {Array<Array<number>>} the positions of each char in the string.
    */
   getCharPositions(chars) {
@@ -3723,8 +3778,8 @@ class Font {
    * Encode a js string using font encoding.
    * The resulting array contains an encoded string at even positions
    * (can be empty) and a non-encoded one at odd positions.
-   * @param {String} a js string.
-   * @returns {Array<String>} an array of encoded strings or non-encoded ones.
+   * @param {string} str - A js string.
+   * @returns {Array<string>} an array of encoded strings or non-encoded ones.
    */
   encodeString(str) {
     const buffers = [];

@@ -74,6 +74,7 @@ import { Catalog } from "./catalog.js";
 import { ColorSpaceUtils } from "./colorspace_utils.js";
 import { createImage } from "./editor/pdf_images.js";
 import { FileSpec } from "./file_spec.js";
+import { getMetrics } from "./metrics.js";
 import { getSoundFormat } from "./sound.js";
 import { JpegStream } from "./jpeg_stream.js";
 import { MathClamp } from "../shared/math_clamp.js";
@@ -82,6 +83,7 @@ import { OperatorList } from "./operator_list.js";
 import { parseMarkedContentProps } from "./evaluator_utils.js";
 import { StringStream } from "./stream.js";
 import { XFAFactory } from "./xfa/factory.js";
+import { ZapfDingbatsEncoding } from "./encodings.js";
 
 class AnnotationFactory {
   static createGlobals(pdfManager) {
@@ -125,15 +127,14 @@ class AnnotationFactory {
    * Create an `Annotation` object of the correct type for the given reference
    * to an annotation dictionary. This yields a promise that is resolved when
    * the `Annotation` object is constructed.
-   *
    * @param {XRef} xref
-   * @param {Object} ref
-   * @params {Object} annotationGlobals
-   * @param {Object} idFactory
+   * @param {object} ref
+   * @param {object} annotationGlobals
+   * @param {object} idFactory
    * @param {boolean} [collectFields]
-   * @param {Object} [orphanFields]
+   * @param {object} [orphanFields]
    * @param {Array<string>} [collectByType]
-   * @param {Object} [pageRef]
+   * @param {object} [pageRef]
    * @returns {Promise} A promise that is resolved with an {Annotation}
    *   instance.
    */
@@ -368,6 +369,26 @@ class AnnotationFactory {
     return imagePromises;
   }
 
+  /**
+   * Get platform-rendering data for a serialized editor annotation.
+   * @param {object} annotation - Serialized annotation data.
+   * @returns {object | null}
+   */
+  static getPrintData(annotation) {
+    if (
+      typeof PDFJSDev !== "undefined" &&
+      !PDFJSDev.test("TESTING || MOZCENTRAL")
+    ) {
+      throw new Error("Not implemented: getPrintData");
+    }
+    switch (annotation?.annotationType) {
+      case AnnotationEditorType.FREETEXT:
+        return FreeTextAnnotation.getPrintData(annotation);
+      default:
+        return null;
+    }
+  }
+
   static async saveNewAnnotations(
     evaluator,
     xref,
@@ -386,7 +407,7 @@ class AnnotationFactory {
       }
       switch (annotation.annotationType) {
         case AnnotationEditorType.FREETEXT:
-          if (!baseFontRef) {
+          if (!annotation.appearanceRef && !baseFontRef) {
             const baseFont = new Dict(xref);
             baseFont.setIfName("BaseFont", "Helvetica");
             baseFont.setIfName("Type", "Font");
@@ -835,10 +856,9 @@ class Annotation {
       if (noPrint === undefined) {
         return undefined;
       }
-      if (noPrint) {
-        return flags & ~AnnotationFlag.PRINT;
-      }
-      return (flags & ~AnnotationFlag.HIDDEN) | AnnotationFlag.PRINT;
+      return noPrint
+        ? flags & ~AnnotationFlag.PRINT
+        : (flags & ~AnnotationFlag.HIDDEN) | AnnotationFlag.PRINT;
     }
 
     if (noView) {
@@ -888,7 +908,6 @@ class Annotation {
    * Check if the annotation must be displayed by taking into account
    * the value found in the annotationStorage which may have been set
    * through JS.
-   *
    * @public
    * @memberof Annotation
    * @param {AnnotationStorage} [annotationStorage] - Storage for annotation
@@ -897,27 +916,22 @@ class Annotation {
    */
   mustBeViewed(annotationStorage, _renderForms) {
     const noView = annotationStorage?.get(this.data.id)?.noView;
-    if (noView !== undefined) {
-      return !noView;
-    }
-    return this.viewable && !this._hasFlag(this.flags, AnnotationFlag.HIDDEN);
+    return noView !== undefined
+      ? !noView
+      : this.viewable && !this._hasFlag(this.flags, AnnotationFlag.HIDDEN);
   }
 
   /**
    * Check if the annotation must be printed by taking into account
    * the value found in the annotationStorage which may have been set
    * through JS.
-   *
    * @public
    * @memberof Annotation
    * @param {AnnotationStorage} [annotationStorage] - Storage for annotation
    */
   mustBePrinted(annotationStorage) {
     const noPrint = annotationStorage?.get(this.data.id)?.noPrint;
-    if (noPrint !== undefined) {
-      return !noPrint;
-    }
-    return this.printable;
+    return noPrint !== undefined ? !noPrint : this.printable;
   }
 
   mustBeViewedWhenEditing(isEditing, modifiedIds = null) {
@@ -928,26 +942,21 @@ class Annotation {
    * @type {boolean}
    */
   get viewable() {
-    if (this.data.quadPoints === null) {
-      return false;
-    }
-    if (this.flags === 0) {
-      return true;
-    }
-    return this._isViewable(this.flags);
+    return (
+      this.data.quadPoints !== null &&
+      (this.flags === 0 || this._isViewable(this.flags))
+    );
   }
 
   /**
    * @type {boolean}
    */
   get printable() {
-    if (this.data.quadPoints === null) {
-      return false;
-    }
-    if (this.flags === 0) {
-      return false;
-    }
-    return this._isPrintable(this.flags);
+    return (
+      this.data.quadPoints !== null &&
+      this.flags !== 0 &&
+      this._isPrintable(this.flags)
+    );
   }
 
   /**
@@ -975,7 +984,6 @@ class Annotation {
 
   /**
    * Set the title.
-   *
    * @param {string} title - The title of the annotation, used e.g. with
    *   PopupAnnotations.
    */
@@ -985,7 +993,6 @@ class Annotation {
 
   /**
    * Set the contents.
-   *
    * @param {string} contents - Text to display for the annotation or, if the
    *                            type of annotation does not display text, a
    *                            description of the annotation's contents
@@ -996,7 +1003,6 @@ class Annotation {
 
   /**
    * Set the modification date.
-   *
    * @public
    * @memberof Annotation
    * @param {string} modificationDate - PDF date string that indicates when the
@@ -1009,7 +1015,6 @@ class Annotation {
 
   /**
    * Set the flags.
-   *
    * @public
    * @memberof Annotation
    * @param {number} flags - Unsigned 32-bit integer specifying annotation
@@ -1033,7 +1038,6 @@ class Annotation {
 
   /**
    * Check if a provided flag is set.
-   *
    * @public
    * @memberof Annotation
    * @param {number} flag - Hexadecimal representation for an annotation
@@ -1047,7 +1051,6 @@ class Annotation {
 
   /**
    * Set the rectangle.
-   *
    * @public
    * @memberof Annotation
    * @param {Array} rectangle - The rectangle array with exactly four entries
@@ -1059,7 +1062,6 @@ class Annotation {
   /**
    * Set the color and take care of color space conversion.
    * The default value is black, in RGB color space.
-   *
    * @public
    * @memberof Annotation
    * @param {Array} color - The color array containing either 0
@@ -1123,7 +1125,6 @@ class Annotation {
   /**
    * Set the color for background and border if any.
    * The default values are transparent.
-   *
    * @public
    * @memberof Annotation
    * @param {Dict} mk - The MK dictionary
@@ -1139,7 +1140,6 @@ class Annotation {
 
   /**
    * Set the border style (as AnnotationBorderStyle object).
-   *
    * @public
    * @memberof Annotation
    * @param {Dict} borderStyle - The border style dictionary
@@ -1188,12 +1188,12 @@ class Annotation {
       // specification and instead draws no border at all, so we do the same.
       // See also https://github.com/mozilla/pdf.js/issues/6179.
       this.borderStyle.setWidth(0);
+      this._noBorderEntries = true;
     }
   }
 
   /**
    * Set the (normal) appearance.
-   *
    * @public
    * @memberof Annotation
    * @param {Dict} dict - The annotation's data dictionary
@@ -1269,8 +1269,8 @@ class Annotation {
       (!this._ownCanvasRequiresForms ||
         intent & RenderingIntentFlag.ANNOTATIONS_FORMS)
     );
-    if (isUsingOwnCanvas && (this.width === 0 || this.height === 0)) {
-      // Empty annotation, don't draw anything.
+    if (isUsingOwnCanvas && !this._hasCanvasSize) {
+      // Skip empty or invalid annotations.
       this.data.hasOwnCanvas = false;
       return this._getOperatorListNoAppearance();
     }
@@ -1427,10 +1427,9 @@ class Annotation {
    *
    * Field object is defined here:
    * https://www.adobe.com/content/dam/acom/en/devnet/acrobat/pdfs/js_api_reference.pdf#page=16
-   *
    * @public
    * @memberof Annotation
-   * @returns {Object | null}
+   * @returns {object | null}
    */
   getFieldObject() {
     if (this.data.kidIds) {
@@ -1454,7 +1453,6 @@ class Annotation {
    *
    * This involves resetting the various streams that are either cached on the
    * annotation instance or created during its construction.
-   *
    * @public
    * @memberof Annotation
    */
@@ -1475,7 +1473,6 @@ class Annotation {
   /**
    * Construct the (fully qualified) field name from the (partial) field
    * names of the field and its ancestors.
-   *
    * @private
    * @memberof Annotation
    * @param {Dict} dict - Complete widget annotation dictionary
@@ -1557,6 +1554,12 @@ class Annotation {
   get height() {
     return this.data.rect[3] - this.data.rect[1];
   }
+
+  // Rect coordinates can overflow to Infinity.
+  get _hasCanvasSize() {
+    const { width, height } = this;
+    return width > 0 && height > 0 && Number.isFinite(width + height);
+  }
 }
 
 /**
@@ -1577,7 +1580,6 @@ class AnnotationBorderStyle {
 
   /**
    * Set the width.
-   *
    * @public
    * @memberof AnnotationBorderStyle
    * @param {number} width - The width.
@@ -1621,7 +1623,6 @@ class AnnotationBorderStyle {
 
   /**
    * Set the style.
-   *
    * @public
    * @memberof AnnotationBorderStyle
    * @param {Name} style - The annotation style.
@@ -1659,7 +1660,6 @@ class AnnotationBorderStyle {
 
   /**
    * Set the dash array.
-   *
    * @public
    * @memberof AnnotationBorderStyle
    * @param {Array} dashArray - The dash array with at least one element
@@ -1701,7 +1701,6 @@ class AnnotationBorderStyle {
 
   /**
    * Set the horizontal corner radius (from a Border dictionary).
-   *
    * @public
    * @memberof AnnotationBorderStyle
    * @param {number} radius - The horizontal corner radius.
@@ -1714,7 +1713,6 @@ class AnnotationBorderStyle {
 
   /**
    * Set the vertical corner radius (from a Border dictionary).
-   *
    * @public
    * @memberof AnnotationBorderStyle
    * @param {number} radius - The vertical corner radius.
@@ -1799,7 +1797,6 @@ class MarkupAnnotation extends Annotation {
 
   /**
    * Set the creation date.
-   *
    * @public
    * @memberof MarkupAnnotation
    * @param {string} creationDate - PDF date string that indicates when the
@@ -1893,19 +1890,11 @@ class MarkupAnnotation extends Annotation {
     const annotationRef = (annotation.ref ||= xref.getNewTemporaryRef());
 
     const ap = await this.createNewAppearanceStream(annotation, xref, params);
-    let annotationDict;
-
+    let apRef = annotation.appearanceRef ?? null;
     if (ap) {
-      const apRef = xref.getNewTemporaryRef();
-      annotationDict = this.createNewDict(annotation, xref, {
-        apRef,
-      });
-      changes.put(apRef, {
-        data: ap,
-      });
-    } else {
-      annotationDict = this.createNewDict(annotation, xref, {});
+      changes.put((apRef = xref.getNewTemporaryRef()), { data: ap });
     }
+    const annotationDict = this.createNewDict(annotation, xref, { apRef });
     if (Number.isInteger(annotation.parentTreeId)) {
       annotationDict.set("StructParent", annotation.parentTreeId);
     }
@@ -2055,7 +2044,6 @@ class WidgetAnnotation extends Annotation {
 
   /**
    * Decode the given form value.
-   *
    * @private
    * @memberof WidgetAnnotation
    * @param {Array<string>|Name|string} formValue - The (possibly encoded)
@@ -2078,7 +2066,6 @@ class WidgetAnnotation extends Annotation {
 
   /**
    * Check if a provided field flag is set.
-   *
    * @public
    * @memberof WidgetAnnotation
    * @param {number} flag - Hexadecimal representation for an annotation
@@ -2123,7 +2110,7 @@ class WidgetAnnotation extends Annotation {
       : getRotationMatrix(rotation, this.width, this.height);
   }
 
-  getBorderAndBackgroundAppearances(annotationStorage) {
+  getBorderAndBackgroundAppearances(annotationStorage, isCircle = false) {
     let rotation = annotationStorage?.get(this.data.id)?.rotation;
     if (rotation === undefined) {
       rotation = this.rotation;
@@ -2132,25 +2119,46 @@ class WidgetAnnotation extends Annotation {
     if (!this.backgroundColor && !this.borderColor) {
       return "";
     }
-    const rect =
+    const [width, height] =
       rotation === 0 || rotation === 180
-        ? `0 0 ${this.width} ${this.height} re`
-        : `0 0 ${this.height} ${this.width} re`;
+        ? [this.width, this.height]
+        : [this.height, this.width];
+    // A border color without border entries defaults to a one-point stroke.
+    const borderWidth = this.borderColor
+      ? this.borderStyle.width || (this._noBorderEntries ? 1 : 0)
+      : 0;
+
+    let path;
+    if (isCircle) {
+      // Inset the circle by half the stroke width to keep it inside the bbox.
+      const r = (Math.min(width, height) - borderWidth) / 2;
+      const k = r * (4 / 3) * Math.tan(Math.PI / 8);
+      const cx = width / 2;
+      const cy = height / 2;
+      const p = (x, y) => `${numberToString(x)} ${numberToString(y)}`;
+      path =
+        `${p(cx + r, cy)} m ` +
+        `${p(cx + r, cy + k)} ${p(cx + k, cy + r)} ${p(cx, cy + r)} c ` +
+        `${p(cx - k, cy + r)} ${p(cx - r, cy + k)} ${p(cx - r, cy)} c ` +
+        `${p(cx - r, cy - k)} ${p(cx - k, cy - r)} ${p(cx, cy - r)} c ` +
+        `${p(cx + k, cy - r)} ${p(cx + r, cy - k)} ${p(cx + r, cy)} c h`;
+    } else {
+      path = `0 0 ${width} ${height} re`;
+    }
 
     let str = "";
     if (this.backgroundColor) {
       str = `${getPdfColor(
         this.backgroundColor,
         /* isFill */ true
-      )} ${rect} f `;
+      )} ${path} f `;
     }
 
-    if (this.borderColor) {
-      const borderWidth = this.borderStyle.width || 1;
+    if (borderWidth > 0) {
       str += `${borderWidth} w ${getPdfColor(
         this.borderColor,
         /* isFill */ false
-      )} ${rect} S `;
+      )} ${path} S `;
     }
 
     return str;
@@ -2174,6 +2182,15 @@ class WidgetAnnotation extends Annotation {
       return super.getOperatorList(evaluator, task, intent, annotationStorage);
     }
 
+    const isUsingOwnCanvas = !!(
+      this.data.hasOwnCanvas && intent & RenderingIntentFlag.DISPLAY
+    );
+    if (isUsingOwnCanvas && !this._hasCanvasSize) {
+      // Skip invalid canvas sizes (see bug 2069428).
+      this.data.hasOwnCanvas = false;
+      return this._getOperatorListNoAppearance();
+    }
+
     const content = await this._getAppearance(
       evaluator,
       task,
@@ -2191,10 +2208,6 @@ class WidgetAnnotation extends Annotation {
     if (!this._defaultAppearance || content === null) {
       return { opList, separateForm: false, separateCanvas: false };
     }
-
-    const isUsingOwnCanvas = !!(
-      this.data.hasOwnCanvas && intent & RenderingIntentFlag.DISPLAY
-    );
 
     const matrix = [1, 0, 0, 1, 0, 0];
     const bbox = [0, 0, this.width, this.height];
@@ -2228,14 +2241,22 @@ class WidgetAnnotation extends Annotation {
     return { opList, separateForm: false, separateCanvas: isUsingOwnCanvas };
   }
 
-  _getMKDict(rotation) {
-    const mk = new Dict(null);
+  _setMKDict(dict, rotation) {
+    // Preserve /CA when updating colors and rotation.
+    const oldMK = dict.get("MK");
+    const mk = oldMK instanceof Dict ? oldMK.clone() : new Dict(null);
     if (rotation) {
       mk.set("R", rotation);
+    } else {
+      mk.delete("R");
     }
     mk.setIfArray("BC", getPdfColorArray(this.borderColor));
     mk.setIfArray("BG", getPdfColorArray(this.backgroundColor));
-    return mk.size > 0 ? mk : null;
+    if (mk.size > 0) {
+      dict.set("MK", mk);
+    } else {
+      dict.delete("MK");
+    }
   }
 
   amendSavedDict(annotationStorage, dict) {}
@@ -2351,10 +2372,7 @@ class WidgetAnnotation extends Annotation {
     );
     this.amendSavedDict(annotationStorage, newParentDict || dict);
 
-    const maybeMK = this._getMKDict(rotation);
-    if (maybeMK) {
-      dict.set("MK", maybeMK);
-    }
+    this._setMKDict(dict, rotation);
 
     changes.put(this.ref, {
       data: dict,
@@ -2494,6 +2512,14 @@ class WidgetAnnotation extends Annotation {
       );
     }
 
+    if (
+      !this.data.defaultAppearanceData.fontSize &&
+      (totalWidth <= 2 * defaultHPadding || totalHeight <= 2 * defaultPadding)
+    ) {
+      // No space remains for auto-sized text after padding (see bug 2069428).
+      return `/Tx BMC q ${colors}Q EMC`;
+    }
+
     let font = await WidgetAnnotation._getFontData(
       evaluator,
       task,
@@ -2567,7 +2593,8 @@ class WidgetAnnotation extends Annotation {
         totalWidth - 2 * defaultHPadding,
         value,
         font,
-        lineCount
+        lineCount,
+        totalWidth - defaultHPadding
       );
 
       this.data.defaultAppearanceData = savedDefaultAppearance;
@@ -2583,7 +2610,8 @@ class WidgetAnnotation extends Annotation {
         totalWidth - 2 * defaultHPadding,
         value,
         font,
-        lineCount
+        lineCount,
+        totalWidth - defaultHPadding
       );
     }
 
@@ -2710,10 +2738,10 @@ class WidgetAnnotation extends Annotation {
     return Math.sumPrecise(font.charsToGlyphs(text).map(g => g.width)) / 1000;
   }
 
-  _computeFontSize(height, width, text, font, lineCount) {
+  _computeFontSize(height, width, text, font, lineCount, maxWidth) {
     let { fontSize } = this.data.defaultAppearanceData;
-    let lineHeight = (fontSize || 12) * LINE_FACTOR,
-      numberOfLines = Math.round(height / lineHeight);
+    const lineHeight = (fontSize || 12) * LINE_FACTOR;
+    let numberOfLines = Math.round(height / lineHeight);
 
     if (!fontSize) {
       // A zero value for size means that the font shall be auto-sized:
@@ -2750,7 +2778,14 @@ class WidgetAnnotation extends Annotation {
           // Return true when the text doesn't fit the given height.
           let totalHeight = 0;
           for (const cache of cachedLines) {
-            const chunks = this._splitLine(null, font, fsize, width, cache);
+            const chunks = this._splitLine(
+              null,
+              font,
+              fsize,
+              width,
+              maxWidth,
+              cache
+            );
             totalHeight += chunks.length * fsize;
             if (totalHeight > height) {
               return true;
@@ -2769,17 +2804,30 @@ class WidgetAnnotation extends Annotation {
         // Then we'll adjust font size to what we have really.
         numberOfLines = Math.max(numberOfLines, lineCount);
 
-        while (true) {
-          lineHeight = height / numberOfLines;
-          fontSize = roundWithTwoDigits(lineHeight / LINE_FACTOR);
+        const getFontSize = n => roundWithTwoDigits(height / n / LINE_FACTOR);
 
-          if (isTooBig(fontSize)) {
-            numberOfLines++;
-            continue;
+        if (height > 0 && isTooBig(getFontSize(numberOfLines))) {
+          // Smaller font sizes cannot increase the wrapped text height. Find
+          // the first fitting line count with exponential and binary searches,
+          // reducing `isTooBig` calls from linear to logarithmic (bug 2069428).
+          let low = numberOfLines,
+            high = 2 * numberOfLines;
+          while (isTooBig(getFontSize(high))) {
+            low = high;
+            high *= 2;
           }
-
-          break;
+          while (high - low > 1) {
+            const mid = Math.floor((low + high) / 2);
+            if (isTooBig(getFontSize(mid))) {
+              low = mid;
+            } else {
+              high = mid;
+            }
+          }
+          numberOfLines = high;
         }
+
+        fontSize = getFontSize(numberOfLines);
       }
 
       const { fontName, fontColor } = this.data.defaultAppearanceData;
@@ -2880,7 +2928,7 @@ class TextWidgetAnnotation extends WidgetAnnotation {
   constructor(params) {
     super(params);
 
-    const { dict } = params;
+    const { annotationGlobals, dict } = params;
 
     if (dict.has("PMD")) {
       // It's used to display a barcode but it isn't specified so we just hide
@@ -2902,11 +2950,12 @@ class TextWidgetAnnotation extends WidgetAnnotation {
     }
 
     // Determine the alignment of text in the field.
-    let alignment = getInheritableProperty({ dict, key: "Q" });
-    if (!Number.isInteger(alignment) || alignment < 0 || alignment > 2) {
-      alignment = null;
-    }
-    this.data.textAlignment = alignment;
+    const getAlignment = q =>
+      Number.isInteger(q) && q >= 0 && q <= 2 ? q : null;
+    this.data.textAlignment =
+      getAlignment(getInheritableProperty({ dict, key: "Q" })) ??
+      getAlignment(annotationGlobals.acroForm.get("Q")) ??
+      null;
 
     // Determine the maximum length of text in the field.
     let maximumLength = getInheritableProperty({ dict, key: "MaxLen" });
@@ -3075,7 +3124,18 @@ class TextWidgetAnnotation extends WidgetAnnotation {
     const prevInfo = { shift: 0 };
     for (let i = 0, ii = lines.length; i < ii; i++) {
       const line = lines[i];
-      const chunks = this._splitLine(line, font, fontSize, totalWidth);
+      const chunks = this._splitLine(
+        line,
+        font,
+        fontSize,
+        totalWidth,
+        width - hPadding
+      );
+      const padding =
+        chunks.length === 1 &&
+        this._getTextWidth(line, font) * fontSize > totalWidth
+          ? hPadding / 2
+          : hPadding;
       for (let j = 0, jj = chunks.length; j < jj; j++) {
         const chunk = chunks[j];
         const vShift =
@@ -3088,7 +3148,7 @@ class TextWidgetAnnotation extends WidgetAnnotation {
             width,
             alignment,
             prevInfo,
-            hPadding,
+            padding,
             vShift
           )
         );
@@ -3107,7 +3167,7 @@ class TextWidgetAnnotation extends WidgetAnnotation {
     );
   }
 
-  _splitLine(line, font, fontSize, width, cache = {}) {
+  _splitLine(line, font, fontSize, width, maxWidth, cache = {}) {
     line = cache.line || line;
 
     const glyphs = cache.glyphs || font.charsToGlyphs(line);
@@ -3117,8 +3177,13 @@ class TextWidgetAnnotation extends WidgetAnnotation {
       return [line];
     }
 
-    const positions = cache.positions || font.getCharPositions(line);
     const scale = fontSize / 1000;
+    if (Math.sumPrecise(glyphs.map(g => g.width)) * scale <= maxWidth) {
+      // Allow half the horizontal padding.
+      return [line];
+    }
+
+    const positions = cache.positions || font.getCharPositions(line);
     const chunks = [];
 
     let lastSpacePosInStringStart = -1,
@@ -3422,10 +3487,7 @@ class ButtonWidgetAnnotation extends WidgetAnnotation {
       dict.set("F", flags);
     }
 
-    const maybeMK = this._getMKDict(rotation);
-    if (maybeMK) {
-      dict.set("MK", maybeMK);
-    }
+    this._setMKDict(dict, rotation);
 
     changes.put(this.ref, {
       data: dict,
@@ -3484,10 +3546,7 @@ class ButtonWidgetAnnotation extends WidgetAnnotation {
       dict.set("F", flags);
     }
 
-    const maybeMK = this._getMKDict(rotation);
-    if (maybeMK) {
-      dict.set("MK", maybeMK);
-    }
+    this._setMKDict(dict, rotation);
 
     changes.put(this.ref, {
       data: dict,
@@ -3496,60 +3555,96 @@ class ButtonWidgetAnnotation extends WidgetAnnotation {
     });
   }
 
-  _getDefaultCheckedAppearance(params, type) {
-    const { width, height } = this;
-    const bbox = [0, 0, width, height];
+  #getZapfDingbatsWidth(char) {
+    const glyphName = ZapfDingbatsEncoding[char.charCodeAt(0)];
+    return getMetrics().ZapfDingbats()[glyphName];
+  }
 
-    // Ratio used to have a mark slightly smaller than the bbox.
-    const FONT_RATIO = 0.8;
-    const fontSize = Math.min(width, height) * FONT_RATIO;
+  #getCaptionMark(dict) {
+    // /MK /CA uses ZapfDingbats character codes, e.g. "H" for a star.
+    const mk = dict.get("MK");
+    const caption = mk instanceof Dict ? mk.get("CA") : null;
+    if (typeof caption !== "string") {
+      return null;
+    }
+    const char = stringToPDFString(caption)[0];
+    return char && this.#getZapfDingbatsWidth(char) ? char : null;
+  }
 
-    // Char Metrics
-    // Widths came from widths for ZapfDingbats.
-    // Heights are guessed with Fontforge and FoxitDingbats.pfb.
-    let metrics, char;
-    if (type === "check") {
-      // Char 33 (2713 in unicode)
-      metrics = {
-        width: 0.755 * fontSize,
-        height: 0.705 * fontSize,
-      };
-      char = "\x33";
-    } else if (type === "disc") {
-      // Char 6C (25CF in unicode)
-      metrics = {
-        width: 0.791 * fontSize,
-        height: 0.705 * fontSize,
-      };
-      char = "\x6C";
-    } else {
-      unreachable(`_getDefaultCheckedAppearance - unsupported type: ${type}`);
+  #setAppearances(params, checked, unchecked, defaultMark) {
+    // Regenerate both states when /NeedAppearances is set.
+    if (this._needAppearances) {
+      // Don't use the /AS stream: the state is then taken from the value.
+      this.appearance = null;
+      checked = unchecked = null;
+    }
+    const hasChecked = checked instanceof BaseStream;
+    const mark = this.#getCaptionMark(params.dict) ?? defaultMark;
+
+    this.checkedAppearance = hasChecked
+      ? checked
+      : this.#createAppearance(params.xref, mark, true);
+    this.uncheckedAppearance =
+      unchecked instanceof BaseStream ? unchecked : null;
+    if (!hasChecked) {
+      this.uncheckedAppearance ??= this.#createAppearance(
+        params.xref,
+        mark,
+        false
+      );
     }
 
-    // Values to center the glyph in the bbox.
-    const xShift = numberToString((width - metrics.width) / 2);
-    const yShift = numberToString((height - metrics.height) / 2);
+    for (const stream of [this.checkedAppearance, this.uncheckedAppearance]) {
+      if (stream) {
+        this._streams.push(stream);
+      }
+    }
+  }
 
-    const appearance = `q BT /PdfJsZaDb ${fontSize} Tf 0 g ${xShift} ${yShift} Td (${char}) Tj ET Q`;
+  #createAppearance(xref, mark, isChecked) {
+    const { rotation } = this;
+    const [width, height] =
+      rotation % 180 === 0
+        ? [this.width, this.height]
+        : [this.height, this.width];
 
-    const appearanceStreamDict = new Dict(params.xref);
+    // Use round borders and backgrounds for disc-style radio buttons.
+    const isCircle = this.data.radioButton && mark === "\x6C";
+    let appearance = this.getBorderAndBackgroundAppearances(null, isCircle);
+    if (isChecked) {
+      const { fontColor, fontSize: daFontSize } =
+        this.data.defaultAppearanceData;
+      // Leave a margin when autosizing the mark.
+      const FONT_RATIO = 0.8;
+      const fontSize = daFontSize || Math.min(width, height) * FONT_RATIO;
+
+      // Approximate the glyph height as 0.705 em for vertical centering.
+      const glyphWidth = (this.#getZapfDingbatsWidth(mark) / 1000) * fontSize;
+      const xShift = numberToString((width - glyphWidth) / 2);
+      const yShift = numberToString((height - 0.705 * fontSize) / 2);
+      const color = getPdfColor(fontColor, /* isFill */ true);
+      appearance += `BT /PdfJsZaDb ${fontSize} Tf ${color} ${xShift} ${yShift} Td (${escapeString(mark)}) Tj ET`;
+    } else if (!appearance) {
+      return null;
+    }
+    appearance = `q ${appearance} Q`;
+
+    const appearanceStreamDict = new Dict(xref);
     appearanceStreamDict.set("FormType", 1);
     appearanceStreamDict.setIfName("Subtype", "Form");
     appearanceStreamDict.setIfName("Type", "XObject");
-    appearanceStreamDict.set("BBox", bbox);
-    appearanceStreamDict.set("Matrix", [1, 0, 0, 1, 0, 0]);
+    appearanceStreamDict.set("BBox", [0, 0, width, height]);
+    appearanceStreamDict.set("Matrix", this.getRotationMatrix());
     appearanceStreamDict.set("Length", appearance.length);
 
-    const resources = new Dict(params.xref);
-    const font = new Dict(params.xref);
+    const resources = new Dict(xref);
+    const font = new Dict(xref);
     font.set("PdfJsZaDb", this.fallbackFontDict);
     resources.set("Font", font);
 
     appearanceStreamDict.set("Resources", resources);
 
-    this.checkedAppearance = new StringStream(appearance, appearanceStreamDict);
-
-    this._streams.push(this.checkedAppearance);
+    return new StringStream(appearance, appearanceStreamDict);
   }
 
   _getOnStateName(dict) {
@@ -3647,10 +3742,9 @@ class ButtonWidgetAnnotation extends WidgetAnnotation {
     }
 
     const index = parseInt(state, 10);
-    if (Number.isInteger(index) && String(index) === state) {
-      return this._getExportValueForOptIndex(index, optInfo.opt, xref) || state;
-    }
-    return state;
+    return Number.isInteger(index) && String(index) === state
+      ? this._getExportValueForOptIndex(index, optInfo.opt, xref) || state
+      : state;
   }
 
   _processCheckBox(params) {
@@ -3721,21 +3815,13 @@ class ButtonWidgetAnnotation extends WidgetAnnotation {
       params.xref
     );
 
-    const checkedAppearance = normalAppearance?.get(onState);
-    this.checkedAppearance =
-      checkedAppearance instanceof BaseStream ? checkedAppearance : null;
-    const uncheckedAppearance = normalAppearance?.get("Off");
-    this.uncheckedAppearance =
-      uncheckedAppearance instanceof BaseStream ? uncheckedAppearance : null;
-
-    if (this.checkedAppearance) {
-      this._streams.push(this.checkedAppearance);
-    } else {
-      this._getDefaultCheckedAppearance(params, "check");
-    }
-    if (this.uncheckedAppearance) {
-      this._streams.push(this.uncheckedAppearance);
-    }
+    // Default mark: ✓ (U+2713).
+    this.#setAppearances(
+      params,
+      normalAppearance?.get(onState),
+      normalAppearance?.get("Off"),
+      "\x33"
+    );
     this._fallbackFontDict = this.fallbackFontDict;
     if (this.data.defaultFieldValue === null) {
       this.data.defaultFieldValue = "Off";
@@ -3788,21 +3874,13 @@ class ButtonWidgetAnnotation extends WidgetAnnotation {
       params.xref
     );
 
-    const checkedAppearance = normalAppearance.get(onState);
-    this.checkedAppearance =
-      checkedAppearance instanceof BaseStream ? checkedAppearance : null;
-    const uncheckedAppearance = normalAppearance.get("Off");
-    this.uncheckedAppearance =
-      uncheckedAppearance instanceof BaseStream ? uncheckedAppearance : null;
-
-    if (this.checkedAppearance) {
-      this._streams.push(this.checkedAppearance);
-    } else {
-      this._getDefaultCheckedAppearance(params, "disc");
-    }
-    if (this.uncheckedAppearance) {
-      this._streams.push(this.uncheckedAppearance);
-    }
+    // Default mark: ● (U+25CF).
+    this.#setAppearances(
+      params,
+      normalAppearance.get(onState),
+      normalAppearance.get("Off"),
+      "\x6C"
+    );
     this._fallbackFontDict = this.fallbackFontDict;
     if (this.data.defaultFieldValue === null) {
       this.data.defaultFieldValue = "Off";
@@ -4406,7 +4484,43 @@ class FreeTextAnnotation extends MarkupAnnotation {
     return freetext;
   }
 
+  static getPrintData({ color, fontSize, rect, rotation, value }) {
+    if (
+      typeof PDFJSDev !== "undefined" &&
+      !PDFJSDev.test("TESTING || MOZCENTRAL")
+    ) {
+      throw new Error("Not implemented: getPrintData");
+    }
+    if (!color || !value) {
+      return null;
+    }
+    const width = rect[2] - rect[0];
+    const height = rect[3] - rect[1];
+    const isSideways = rotation === 90 || rotation === 270;
+
+    return {
+      matrix: rotation ? getRotationMatrix(rotation, width, height) : null,
+      data: {
+        width: isSideways ? height : width,
+        height: isSideways ? width : height,
+        text: value,
+        color: Util.makeHexColor(...color),
+        fontSize,
+        verticalAlign: "top",
+      },
+    };
+  }
+
   static async createNewAppearanceStream(annotation, xref, params) {
+    if (
+      (typeof PDFJSDev === "undefined" ||
+        PDFJSDev.test("TESTING || MOZCENTRAL")) &&
+      annotation.appearanceRef
+    ) {
+      // Use the platform-rendered appearance.
+      return null;
+    }
+
     const { baseFontRef, evaluator, task } = params;
     const { color, fontSize, rect, rotation, value } = annotation;
     if (!color) {
@@ -5454,8 +5568,13 @@ class FileAttachmentAnnotation extends MarkupAnnotation {
  * `data.richMedia`, so the display layer can render them with one element.
  */
 class MediaAnnotation extends Annotation {
-  // The MIME types we can build a `<video>`/`<audio>` element for.
-  static #MEDIA_MIME_TYPE_RE = /^(?:video|audio)\//;
+  // Match audio/video names using the RFC 6838 restricted-name syntax.
+  static #MEDIA_MIME_TYPE_RE =
+    /^(?:video|audio)\/[a-z0-9][\w!#$&^.+-]{0,126}$/i;
+
+  // A MediaClip `/CT` string may also contain MIME parameters.
+  static #MEDIA_CONTENT_TYPE_RE =
+    /^(?:video|audio)\/[a-z0-9][\w!#$&^.+-]{0,126}(?: *; *[a-z0-9][\w!#$&^.+-]{0,126} *= *(?:[-!#$%&'*+.^\x60{|}~\w]+|"(?:[\x20\x21\x23-\x5b\x5d-\x7e]|\\[\x20-\x7e])*"))* *$/i;
 
   constructor(params) {
     super(params);
@@ -5466,8 +5585,7 @@ class MediaAnnotation extends Annotation {
 
   /**
    * Expose a resolved embedded media asset as `data.richMedia`.
-   *
-   * @param {Object} asset
+   * @param {object} asset
    * @param {Ref | null} asset.assetRef
    *   Reference to the file-spec dictionary (or, for an inline file-spec, the
    *   embedded-file stream); used to lazily fetch the bytes on the main thread.
@@ -5479,7 +5597,7 @@ class MediaAnnotation extends Annotation {
    * @param {boolean} [asset.wrapSound]
    *   When set, the embedded bytes are raw PDF sound samples that the catalog
    *   wraps in a WAV container when fetched (see `soundStreamToWav`).
-   * @param {Object} annotationGlobals
+   * @param {object} annotationGlobals
    */
   _setMediaData(
     { assetRef, assetDict, filename, contentType, wrapSound = false },
@@ -5510,16 +5628,24 @@ class MediaAnnotation extends Annotation {
    * extension. Returns `null` when the asset isn't a recognized audio/video
    * type (e.g. Flash `.swf` or 3D models), so we don't build a player that
    * can't play anything.
-   *
    * @param {Dict} assetDict
    * @param {string} filename
    * @param {string | null} [contentType]
+   * @param {boolean} [contentTypeIsName]
    * @returns {string | null}
    */
-  static _getContentType(assetDict, filename, contentType = null) {
+  static _getContentType(
+    assetDict,
+    filename,
+    contentType = null,
+    contentTypeIsName = false
+  ) {
     if (
       typeof contentType === "string" &&
-      MediaAnnotation.#MEDIA_MIME_TYPE_RE.test(contentType)
+      (contentTypeIsName
+        ? MediaAnnotation.#MEDIA_MIME_TYPE_RE
+        : MediaAnnotation.#MEDIA_CONTENT_TYPE_RE
+      ).test(contentType)
     ) {
       return contentType;
     }
@@ -5535,7 +5661,8 @@ class MediaAnnotation extends Annotation {
       return subtype.name;
     }
 
-    const ext = filename.split(".").at(-1)?.toLowerCase();
+    const extPos = filename.lastIndexOf(".") + 1,
+      ext = extPos > 0 && filename.substring(extPos).toLowerCase();
     switch (ext) {
       case "mp4":
       case "m4v":
@@ -5591,7 +5718,6 @@ class RichMediaAnnotation extends MediaAnnotation {
    * merely enumerates every embedded file; we don't use it as a fallback, since
    * Acrobat itself won't play media that's only reachable that way. Flash
    * instances are skipped, since they can't be played natively.
-   *
    * @returns {{
    *   assetRef: Ref | null,
    *   assetDict: Dict,
@@ -5673,7 +5799,6 @@ class ScreenAnnotation extends MediaAnnotation {
    * Selector renditions (`/SR`) are unwrapped to their first playable media
    * rendition. This mirrors `RichMediaAnnotation`, which also targets the
    * common single embedded-media case.
-   *
    * @returns {{
    *   assetRef: Ref | null,
    *   assetDict: Dict,
@@ -5699,21 +5824,13 @@ class ScreenAnnotation extends MediaAnnotation {
     // The rendition action may be the activation action (/A) or one of the
     // additional actions (/AA), e.g. page-open.
     const action = dict.get("A");
-    if (
-      action instanceof Dict &&
-      isName(action.get("S"), "Rendition") &&
-      this.#isPlayAction(action)
-    ) {
+    if (this.#isPlayAction(action)) {
       yield action;
     }
     const additionalActions = dict.get("AA");
     if (additionalActions instanceof Dict) {
       for (const [, aa] of additionalActions) {
-        if (
-          aa instanceof Dict &&
-          isName(aa.get("S"), "Rendition") &&
-          this.#isPlayAction(aa)
-        ) {
+        if (this.#isPlayAction(aa)) {
           yield aa;
         }
       }
@@ -5721,6 +5838,9 @@ class ScreenAnnotation extends MediaAnnotation {
   }
 
   static #isPlayAction(action) {
+    if (!(action instanceof Dict) || !isName(action.get("S"), "Rendition")) {
+      return false;
+    }
     // Rendition action /OP (ISO 32000-1, Table 214): PLAY_OR_RESUME and PLAY
     // play; STOP/PAUSE/RESUME don't start playback. When absent, the action is
     // JS-driven (/JS), which we can't run, so assume play.
@@ -5776,6 +5896,7 @@ class ScreenAnnotation extends MediaAnnotation {
     const contentTypeHint = clip.get("CT");
     let explicitType =
       typeof contentTypeHint === "string" ? contentTypeHint : null;
+    let explicitTypeIsName = false;
 
     let assetDict, filename;
     if (data instanceof BaseStream) {
@@ -5791,6 +5912,7 @@ class ScreenAnnotation extends MediaAnnotation {
         const subtype = data.dict.get("Subtype");
         if (subtype instanceof Name) {
           explicitType = subtype.name;
+          explicitTypeIsName = true;
         }
       }
     } else if (data instanceof Dict) {
@@ -5807,7 +5929,8 @@ class ScreenAnnotation extends MediaAnnotation {
     const contentType = MediaAnnotation._getContentType(
       assetDict,
       filename,
-      explicitType
+      explicitType,
+      explicitTypeIsName
     );
     if (!contentType) {
       return null;

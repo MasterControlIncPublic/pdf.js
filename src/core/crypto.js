@@ -27,6 +27,7 @@ import {
   stringToBytes,
   unreachable,
   utf8StringToString,
+  Util,
   warn,
 } from "../shared/util.js";
 import { calculateSHA384, calculateSHA512 } from "./calculate_sha_other.js";
@@ -56,12 +57,9 @@ class ARCFourCipher {
   b = 0;
 
   constructor(key) {
-    const s = new Uint8Array(256);
+    const s = Util.identity0to256Map.slice();
     const keyLength = key.length;
 
-    for (let i = 0; i < 256; ++i) {
-      s[i] = i;
-    }
     for (let i = 0, j = 0; i < 256; ++i) {
       const tmp = s[i];
       j = (j + tmp + key[i % keyLength]) & 0xff;
@@ -797,11 +795,9 @@ class CipherTransform {
    * @returns {DecryptStream}
    */
   createStream(stream, length, cryptFilterName = null) {
-    const defaultFilterName =
-      this.embeddedFilterName && isDict(stream.dict, "EmbeddedFile")
-        ? this.embeddedFilterName
-        : this.streamFilterName;
-    const Cipher = this.#getCipher(cryptFilterName || defaultFilterName);
+    const Cipher = this.#getCipher(
+      cryptFilterName || this.#getStreamFilterName(stream.dict)
+    );
     const cipher = new Cipher();
     return new DecryptStream(
       stream,
@@ -821,7 +817,31 @@ class CipherTransform {
   }
 
   encryptString(s) {
-    const Cipher = this.#getCipher(this.stringFilterName);
+    return this.#encrypt(s, this.stringFilterName);
+  }
+
+  /**
+   * @param {string} s - Stream bytes.
+   * @param {Dict} dict
+   * @param {Name | null} [cryptFilterName] - Explicit /Crypt filter name.
+   * @returns {string} Encrypted bytes, unchanged for Identity.
+   */
+  encryptStream(s, dict, cryptFilterName = null) {
+    return this.#encrypt(s, cryptFilterName || this.#getStreamFilterName(dict));
+  }
+
+  /**
+   * @param {Dict} dict
+   * @returns {Name | null} Default crypt filter for this stream.
+   */
+  #getStreamFilterName(dict) {
+    return this.embeddedFilterName && isDict(dict, "EmbeddedFile")
+      ? this.embeddedFilterName
+      : this.streamFilterName;
+  }
+
+  #encrypt(s, filterName) {
+    const Cipher = this.#getCipher(filterName);
     const cipher = new Cipher();
     if (cipher instanceof AESBaseCipher) {
       // Append some chars equal to "16 - (M mod 16)"
@@ -1107,13 +1127,14 @@ class CipherTransformFactory {
     let eff = stmf;
 
     if (algorithm >= 4) {
-      cf = dict.get("CF");
-      if (cf instanceof Dict) {
+      const cfDict = dict.get("CF");
+      if (cfDict instanceof Dict) {
         // The 'CF' dictionary itself should not be encrypted, and by setting
         // `suppressEncryption` we can prevent an infinite loop inside of
         // `XRef_fetchUncompressed` if the dictionary contains indirect
         // objects (fixes issue7665.pdf).
-        cf.suppressEncryption = true;
+        cfDict.suppressEncryption = true;
+        cf = cfDict;
       }
       stmf = dict.get("StmF") || Name.get("Identity");
       strf = dict.get("StrF") || Name.get("Identity");
@@ -1131,11 +1152,12 @@ class CipherTransformFactory {
     const userPassword = userBytes.subarray(0, 32);
     const flags = dict.get("P");
     const revision = dict.get("R");
-    // meaningful when V is 4 or 5
     const encryptMetadata =
       (algorithm === 4 || algorithm === 5) &&
       dict.get("EncryptMetadata") !== false;
-    this.encryptMetadata = encryptMetadata;
+    // V=1 and V=2 ignore /EncryptMetadata (ISO 32000-2, Table 21).
+    this.encryptMetadata =
+      encryptMetadata || (algorithm !== 4 && algorithm !== 5);
 
     const fileIdBytes = stringToBytes(fileId);
     let passwordBytes, rawPasswordBytes;
@@ -1256,7 +1278,6 @@ class CipherTransformFactory {
 
   /**
    * Set password.
-   *
    * @param {string} password
    *   New password.
    * @returns {undefined}
@@ -1286,7 +1307,8 @@ class CipherTransformFactory {
         if (!(filterName instanceof Name)) {
           throw new FormatError("Invalid crypt filter name.");
         }
-        const cryptFilter = this.cf.get(filterName.name);
+        // Without /CF, only the predefined Identity filter can be referenced.
+        const cryptFilter = this.cf?.get(filterName.name);
         const cfm = cryptFilter?.get("CFM");
 
         if (!cfm || cfm.name === "None") {

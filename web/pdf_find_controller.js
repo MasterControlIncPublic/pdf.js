@@ -403,7 +403,7 @@ function getOriginalIndex(diffs, pos, len) {
 }
 
 /**
- * @typedef {Object} PDFFindControllerOptions
+ * @typedef {object} PDFFindControllerOptions
  * @property {PDFLinkService} linkService - The navigation/linking service.
  * @property {EventBus} eventBus - The application event bus.
  * @property {number} [delay] - The number of milliseconds to delay execution of
@@ -447,7 +447,7 @@ class PDFFindController {
 
     /**
      * Callback used to check if a `pageNumber` is currently visible.
-     * @type {function}
+     * @type {Function}
      */
     this.onIsPageVisible = null;
 
@@ -480,7 +480,6 @@ class PDFFindController {
   /**
    * Set a reference to the PDF document in order to search it.
    * Note that searching is not possible if this method is not called.
-   *
    * @param {PDFDocumentProxy} pdfDocument - The PDF document to search.
    */
   setDocument(pdfDocument) {
@@ -562,7 +561,7 @@ class PDFFindController {
   }
 
   /**
-   * @typedef {Object} PDFFindControllerScrollMatchIntoViewParams
+   * @typedef {object} PDFFindControllerScrollMatchIntoViewParams
    * @property {HTMLElement} element
    * @property {number} pageIndex
    * @property {number} matchIndex
@@ -570,7 +569,7 @@ class PDFFindController {
 
   /**
    * Scroll the current match into view.
-   * @param {PDFFindControllerScrollMatchIntoViewParams}
+   * @param {PDFFindControllerScrollMatchIntoViewParams} params
    */
   scrollMatchIntoView({ element = null, pageIndex = -1, matchIndex = -1 }) {
     if (!this._scrollMatches || !element) {
@@ -696,10 +695,7 @@ class PDFFindController {
       if (query.startsWith(original)) {
         return `${fixed}[ ]*`;
       }
-      if (query.endsWith(original)) {
-        return `[ ]*${fixed}`;
-      }
-      return `[ ]*${fixed}[ ]*`;
+      return query.endsWith(original) ? `[ ]*${fixed}` : `[ ]*${fixed}[ ]*`;
     };
     query = query.replaceAll(
       SPECIAL_CHARS_REG_EXP,
@@ -744,6 +740,9 @@ class PDFFindController {
         return p5;
       }
     );
+    if (!query) {
+      return [false, ""];
+    }
 
     const trailingSpaces = "[ ]*";
     if (query.endsWith(trailingSpaces)) {
@@ -751,6 +750,16 @@ class PDFFindController {
       // it doesn't make sense to match some whitespaces after the dot
       // when it's the last character.
       query = query.slice(0, query.length - trailingSpaces.length);
+    }
+
+    // Each "+" contributes one required space.
+    query = query.replaceAll(
+      /(?:\[ \][*+]){2,}/g,
+      spaces => `[ ]{${spaces.split("+").length - 1},}`
+    );
+    if (query.startsWith("[ ]")) {
+      // Avoid quadratic retries; keep the last space for diacritic matches.
+      query = `(?:(?<![ ])|(?![ ]{2}))${query}`;
     }
 
     if (matchDiacritics) {
@@ -816,7 +825,7 @@ class PDFFindController {
   }
 
   /**
-   * @typedef {Object} FindMatch
+   * @typedef {object} FindMatch
    * @property {number} index - The start of the matched text in the page's
    *   string contents.
    * @property {number} length - The length of the matched text.
@@ -847,8 +856,9 @@ class PDFFindController {
             hasDiacritics
           );
           isUnicode ||= isUnicodePart;
-          return `(${queryPart})`;
+          return queryPart && `(${queryPart})`;
         })
+        .filter(Boolean)
         .join("|");
     }
     if (!query) {

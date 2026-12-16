@@ -179,6 +179,7 @@ const PDFViewerApplication = {
   baseUrl: "",
   mlManager: null,
   _downloadUrl: "",
+  _isMergedDocument: false,
   _eventBusAC: null,
   _windowAC: null,
   _globalAbortController: new AbortController(),
@@ -517,24 +518,76 @@ const PDFViewerApplication = {
       !AppOptions.get("featuresNotificationDismissed")
     ) {
       const { featuresNotification } = appConfig;
-      customElements.whenDefined("pdf-features-notification").then(() => {
+      let barResizeObserver = null,
+        dismissed = false;
+      const hideBar = () => {
+        dismissed = true;
+        barResizeObserver?.disconnect();
+        barResizeObserver = null;
+        docStyle.setProperty("--pfn-bar-height", "0px");
+        featuresNotification.hidden = true;
+      };
+      // Handle dismissal while the notification is loading.
+      eventBus.on(
+        "featuresnotificationdismissed",
+        ({ value }) => {
+          if (value) {
+            hideBar();
+          }
+        },
+        { signal: abortSignal, ...internalOpt }
+      );
+
+      const showFeaturesNotification = async () => {
         if (AppOptions.get("featuresNotificationDismissed")) {
           return;
         }
+        // Register the resources before the widget connects its l10n root.
+        document.l10n.addResourceIds([
+          "branding/brand.ftl",
+          "toolkit/global/mozMessageBar.ftl",
+          "toolkit/about/pdfFeaturesNotification.ftl",
+        ]);
+        await __raw_import__(
+          "chrome://global/content/elements/moz-message-bar.mjs"
+        );
+        // Set the l10n ids after registering their resources to avoid an
+        // initial translation error.
+        const message = featuresNotification.querySelector("[slot='message']");
+        featuresNotification.setAttribute(
+          "data-l10n-id",
+          "pdf-features-notification"
+        );
+        message.setAttribute(
+          "data-l10n-id",
+          "pdf-features-notification-message"
+        );
+        await document.l10n.translateElements([featuresNotification, message]);
+        if (dismissed || AppOptions.get("featuresNotificationDismissed")) {
+          return;
+        }
 
-        featuresNotification.addEventListener(
-          "click",
-          event => {
-            if (!event.target.closest(".cta")) {
-              return;
-            }
-            event.preventDefault();
+        // The link has no href on purpose: about:pdf cannot be loaded from
+        // content, so the parent process opens it when asked (bug 2071624).
+        const openFeatures = event => {
+          if (event.target.closest("a")) {
             externalServices.openAboutPdfFeatures();
+          }
+        };
+        featuresNotification.addEventListener("click", openFeatures, {
+          signal: abortSignal,
+        });
+        featuresNotification.addEventListener(
+          "keydown",
+          event => {
+            if (event.key === "Enter") {
+              openFeatures(event);
+            }
           },
           { signal: abortSignal }
         );
 
-        const barResizeObserver = new ResizeObserver(entries => {
+        barResizeObserver = new ResizeObserver(entries => {
           const box = entries[0]?.borderBoxSize?.[0];
           const height = box
             ? box.blockSize
@@ -543,45 +596,54 @@ const PDFViewerApplication = {
         });
         barResizeObserver.observe(featuresNotification);
 
-        const hideBar = () => {
-          barResizeObserver.disconnect();
-          docStyle.setProperty("--pfn-bar-height", "0px");
-          featuresNotification.hidden = true;
-        };
         featuresNotification.addEventListener(
-          "pdf-features-notification:dismissed",
+          "message-bar:user-dismissed",
           () => {
+            // Move focus before the bar removes itself.
+            if (featuresNotification.matches(":focus-within")) {
+              container.focus();
+            }
             hideBar();
             this.preferences.set("featuresNotificationDismissed", true);
           },
           { once: true }
         );
-        eventBus.on(
-          "featuresnotificationdismissed",
-          ({ value }) => {
-            if (value) {
-              hideBar();
-            }
-          },
-          { signal: abortSignal, ...internalOpt }
-        );
-        featuresNotification.show();
-      });
+        featuresNotification.hidden = false;
+      };
+      // Load the notification after the first page renders (bug 2072145).
+      eventBus.on(
+        "pagerendered",
+        () => {
+          showFeaturesNotification().catch(ex => {
+            console.error(`Cannot show the features notification: "${ex}".`);
+          });
+        },
+        { once: true, signal: abortSignal, ...internalOpt }
+      );
     }
 
-    const signatureManager =
-      AppOptions.get("enableSignatureEditor") && appConfig.addSignatureDialog
-        ? new SignatureManager(
-            appConfig.addSignatureDialog,
-            appConfig.editSignatureDialog,
-            appConfig.annotationEditorParams?.editorSignatureAddSignature ||
-              null,
-            overlayManager,
-            l10n,
-            externalServices.createSignatureStorage(eventBus, abortSignal),
-            eventBus
-          )
-        : null;
+    let signatureManager = null;
+    if (AppOptions.get("enableSignatureEditor")) {
+      if (
+        typeof PDFJSDev === "undefined"
+          ? window.isGECKOVIEW
+          : PDFJSDev.test("GECKOVIEW")
+      ) {
+        if (annotationEditorMode !== AnnotationEditorType.DISABLE) {
+          signatureManager = new SignatureManager(eventBus, abortSignal);
+        }
+      } else if (appConfig.addSignatureDialog) {
+        signatureManager = new SignatureManager(
+          appConfig.addSignatureDialog,
+          appConfig.editSignatureDialog,
+          appConfig.annotationEditorParams?.editorSignatureAddSignature || null,
+          overlayManager,
+          l10n,
+          externalServices.createSignatureStorage(eventBus, abortSignal),
+          eventBus
+        );
+      }
+    }
 
     const commentManager =
       AppOptions.get("enableComment") && appConfig.editCommentDialog
@@ -679,6 +741,7 @@ const PDFViewerApplication = {
         eventBus,
         renderingQueue,
         linkService,
+        l10n,
         maxCanvasPixels,
         maxCanvasDim,
         pageColors,
@@ -1258,12 +1321,15 @@ const PDFViewerApplication = {
     }
 
     if (typeof PDFJSDev !== "undefined" && PDFJSDev.test("COVERAGE")) {
-      // Collect coverage data from the worker before the document is closed.
-      //
-      // Note that `PDFViewerApplication.open` may be invoked multiple times
-      // during an integration-test (see e.g. the "Merge PDF" tests).
-      const handler = this.pdfDocument?._transport?.messageHandler;
-      if (handler) {
+      // Collect coverage on each close; tests may load multiple documents.
+      const transport = this.pdfDocument?._transport;
+      for (const handler of [
+        transport?.messageHandler,
+        transport?.rendererWorker?.messageHandler,
+      ]) {
+        if (!handler) {
+          continue;
+        }
         try {
           const workerCoverage = await handler.sendWithPromise(
             "GetWorkerCoverage",
@@ -1293,6 +1359,7 @@ const PDFViewerApplication = {
     this.url = "";
     this.baseUrl = "";
     this._downloadUrl = "";
+    this._isMergedDocument = false;
     this.documentInfo = null;
     this.metadata = null;
     this._contentDispositionFilename = null;
@@ -1322,7 +1389,7 @@ const PDFViewerApplication = {
 
   /**
    * Opens a new PDF document.
-   * @param {Object} args - Accepts any/all of the properties from
+   * @param {object} args - Accepts any/all of the properties from
    *   {@link DocumentInitParameters}, and also a `originalUrl` string.
    * @returns {Promise} - Promise that is resolved when the document is opened.
    */
@@ -1418,7 +1485,12 @@ const PDFViewerApplication = {
     } catch {
       // When the PDF document isn't ready, simply download using the URL.
     }
-    this.downloadManager.download(data, this._downloadUrl, this._docFilename);
+    this.downloadManager.download(
+      data,
+      this._downloadUrl,
+      this._docFilename,
+      /* isModified = */ this._isMergedDocument
+    );
   },
 
   async save() {
@@ -1433,18 +1505,34 @@ const PDFViewerApplication = {
       return;
     }
     this._saveInProgress = true;
-    await this.pdfScriptingManager.dispatchWillSave();
+    // Keep the document that this save belongs to.
+    const { pdfDocument } = this;
 
     try {
-      const data = await this.pdfDocument.saveDocument();
-      this.downloadManager.download(data, this._downloadUrl, this._docFilename);
+      await this.pdfScriptingManager.dispatchWillSave();
+      const data = await pdfDocument.saveDocument(
+        this.externalServices.printToPDF
+      );
+      this.downloadManager.download(
+        data,
+        this._downloadUrl,
+        this._docFilename,
+        /* isModified = */ true
+      );
     } catch (reason) {
-      // When the PDF document isn't ready, fallback to a "regular" download.
+      // Fall back to downloading the source PDF.
       console.error(`Error when saving the document:`, reason);
-      await this.download();
+      if (pdfDocument === this.pdfDocument) {
+        await this.download();
+      }
     } finally {
-      await this.pdfScriptingManager.dispatchDidSave();
-      this._saveInProgress = false;
+      try {
+        if (pdfDocument === this.pdfDocument) {
+          await this.pdfScriptingManager.dispatchDidSave();
+        }
+      } finally {
+        this._saveInProgress = false;
+      }
     }
 
     const editorStats = this.pdfDocument?.annotationStorage.editorStats;
@@ -1477,22 +1565,25 @@ const PDFViewerApplication = {
     const { classList } = this.appConfig.appContainer;
     classList.add("wait");
 
-    if (this.pdfThumbnailViewer?.hasStructuralChanges()) {
-      this.externalServices.reportTelemetry({
-        type: "pageOrganization",
-        data: { action: "save" },
-      });
-      await this.onSavePages({
-        data: this.pdfThumbnailViewer.getStructuralChanges(),
-      });
-    } else {
-      await (this.pdfDocument?.annotationStorage.size > 0
-        ? this.save()
-        : this.download());
+    try {
+      if (this.pdfThumbnailViewer?.hasStructuralChanges()) {
+        this.externalServices.reportTelemetry({
+          type: "pageOrganization",
+          data: { action: "save" },
+        });
+        await this.onSavePages({
+          data: this.pdfThumbnailViewer.getStructuralChanges(),
+        });
+      } else {
+        await (this.pdfDocument?.annotationStorage.size > 0
+          ? this.save()
+          : this.download());
+      }
+      delete this._mergedDocumentNeedsSaving;
+    } finally {
+      this.setTitle();
+      classList.remove("wait");
     }
-    delete this._mergedDocumentNeedsSaving;
-    this.setTitle();
-    classList.remove("wait");
   },
 
   /**
@@ -1517,7 +1608,7 @@ const PDFViewerApplication = {
   /**
    * Report the error; used for errors affecting e.g. only a single page.
    * @param {string} key - The localization key for the error.
-   * @param {Object} [moreInfo] - Further information about the error that is
+   * @param {object} [moreInfo] - Further information about the error that is
    *                              more technical. Should have a 'message' and
    *                              optionally a 'stack' property.
    * @returns {string} A (localized) error message that is human readable.
@@ -1777,20 +1868,38 @@ const PDFViewerApplication = {
       });
 
       if (this.pdfOutlineViewer) {
-        pdfDocument.getOutline().then(outline => {
-          if (pdfDocument !== this.pdfDocument) {
-            return; // The document was closed while the outline resolved.
+        pdfDocument.getOutline().then(
+          outline => {
+            if (pdfDocument !== this.pdfDocument) {
+              return; // The document was closed while the outline resolved.
+            }
+            this.pdfOutlineViewer.render({ outline, pdfDocument });
+          },
+          reason => {
+            if (pdfDocument !== this.pdfDocument) {
+              return; // The document was closed while the outline resolved.
+            }
+            console.error("getOutline", reason);
+            this.pdfOutlineViewer.render({ outline: null, pdfDocument });
           }
-          this.pdfOutlineViewer.render({ outline, pdfDocument });
-        });
+        );
       }
       if (this.pdfAttachmentViewer) {
-        pdfDocument.getAttachments().then(attachments => {
-          if (pdfDocument !== this.pdfDocument) {
-            return; // The document was closed while the attachments resolved.
+        pdfDocument.getAttachments().then(
+          attachments => {
+            if (pdfDocument !== this.pdfDocument) {
+              return; // The document was closed while the attachments resolved.
+            }
+            this.pdfAttachmentViewer.render({ attachments });
+          },
+          reason => {
+            if (pdfDocument !== this.pdfDocument) {
+              return; // The document was closed while the attachments resolved.
+            }
+            console.error("getAttachments", reason);
+            this.pdfAttachmentViewer.render({ attachments: null });
           }
-          this.pdfAttachmentViewer.render({ attachments });
-        });
+        );
       }
       if (this.pdfLayerViewer) {
         // Ensure that the layers accurately reflects the current state in the
@@ -2585,10 +2694,7 @@ const PDFViewerApplication = {
     if (typeof PDFJSDev !== "undefined" && PDFJSDev.test("TESTING")) {
       return;
     }
-    if (!this.downloadManager) {
-      return;
-    }
-    if (!this.pdfDocument) {
+    if (!this.downloadManager || !this.pdfDocument) {
       return;
     }
     const modifiedPdfBytes = await this.pdfDocument.extractPages(
@@ -2604,7 +2710,8 @@ const PDFViewerApplication = {
     this.downloadManager.download(
       modifiedPdfBytes,
       this._downloadUrl,
-      this._docFilename
+      this._docFilename,
+      /* isModified = */ true
     );
   },
 
@@ -2624,10 +2731,14 @@ const PDFViewerApplication = {
     }
     this._mergedDocumentNeedsSaving = true;
 
-    this.open({
+    // Keep the original download URL when reopening the merged PDF.
+    const downloadUrl = this._downloadUrl;
+    await this.open({
       data: modifiedPdfBytes,
       filename: this._docFilename,
     });
+    this._downloadUrl = downloadUrl;
+    this._isMergedDocument = true;
   },
 
   _accumulateTicks(ticks, prop) {
@@ -2818,7 +2929,7 @@ function onSidebarViewChanged({ view }) {
 
   if (this.isInitialViewSet) {
     // Only update the storage when the document has been loaded *and* rendered.
-    this.store?.set("sidebarView", view).catch(() => {
+    this.store?.setMultiple({ sidebarView: view }).catch(() => {
       // Unable to write to storage.
     });
   }
@@ -2848,7 +2959,7 @@ function onUpdateViewarea({ location }) {
 function onViewerModesChanged(name, evt) {
   if (this.isInitialViewSet && !this.pdfViewer.isInPresentationMode) {
     // Only update the storage when the document has been loaded *and* rendered.
-    this.store?.set(name, evt.mode).catch(() => {
+    this.store?.setMultiple({ [name]: evt.mode }).catch(() => {
       // Unable to write to storage.
     });
   }

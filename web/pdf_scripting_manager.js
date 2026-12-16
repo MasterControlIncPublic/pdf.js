@@ -15,20 +15,20 @@
 
 /** @typedef {import("./event_utils").EventBus} EventBus */
 
+import { makeArr, shadow } from "pdfjs-lib";
 import { apiPageLayoutToViewerModes } from "./ui_utils.js";
 import { internalOpt } from "./internal_evt.js";
 import { RenderingStates } from "./renderable_view.js";
-import { shadow } from "pdfjs-lib";
 
 /**
- * @typedef {Object} PDFScriptingManagerOptions
+ * @typedef {object} PDFScriptingManagerOptions
  * @property {EventBus} eventBus - The application event bus.
  * @property {string} [sandboxBundleSrc] - The path and filename of the
  *   scripting bundle.
- * @property {Object} [externalServices] - The factory that is used when
+ * @property {object} [externalServices] - The factory that is used when
  *   initializing scripting; must contain a `createScripting` method.
  *   PLEASE NOTE: Primarily intended for the default viewer use-case.
- * @property {function} [docProperties] - The function that is used to lookup
+ * @property {Function} [docProperties] - The function that is used to lookup
  *   the necessary document properties.
  */
 
@@ -53,9 +53,13 @@ class PDFScriptingManager {
 
   #ready = false;
 
+  // OpenAction can print before #ready is set.
+  #sandboxCreated = false;
+
   #scripting = null;
 
-  #willPrintCapability = null;
+  // Pending requests per event name, resolved in order by "...Finished".
+  #pendingDocEvents = new Map();
 
   /**
    * @param {PDFScriptingManagerOptions} options
@@ -131,6 +135,24 @@ class PDFScriptingManager {
     this.#eventAC = new AbortController();
     const evtOpts = { signal: this.#eventAC.signal, ...internalOpt };
 
+    if (
+      (typeof PDFJSDev === "undefined" || PDFJSDev.test("COMPONENTS")) &&
+      this.#externalServices.addScriptingWindowListener
+    ) {
+      // The default viewer already handles adding/removing of DOM events,
+      // hence limit this to only the viewer components.
+      window.addEventListener(
+        "updatefromsandbox",
+        event => {
+          eventBus.dispatch("updatefromsandbox", {
+            source: window,
+            detail: event.detail,
+          });
+        },
+        { signal: this.#eventAC.signal }
+      );
+    }
+
     eventBus.on(
       "updatefromsandbox",
       event => {
@@ -205,6 +227,9 @@ class PDFScriptingManager {
           actions: docActions,
         },
       });
+      if (pdfDocument === this.#pdfDocument) {
+        this.#sandboxCreated = true;
+      }
 
       eventBus.dispatch("sandboxcreated", { source: this });
     } catch (error) {
@@ -232,10 +257,7 @@ class PDFScriptingManager {
   }
 
   async dispatchWillSave() {
-    return this.#scripting?.dispatchEventInSandbox({
-      id: "doc",
-      name: "WillSave",
-    });
+    return this.#dispatchDocEventAndWait("WillSave");
   }
 
   async dispatchDidSave() {
@@ -246,23 +268,32 @@ class PDFScriptingManager {
   }
 
   async dispatchWillPrint() {
-    if (!this.#scripting) {
+    return this.#dispatchDocEventAndWait("WillPrint");
+  }
+
+  async #dispatchDocEventAndWait(name) {
+    if (!this.#scripting || !this.#sandboxCreated) {
+      // Don't wait for a reply before sandbox creation.
       return;
     }
-    await this.#willPrintCapability?.promise;
-    this.#willPrintCapability = Promise.withResolvers();
+    // Queue before dispatch to handle synchronous replies and overlaps.
+    const capability = Promise.withResolvers();
+    const pendingEvents = this.#pendingDocEvents.getOrInsertComputed(
+      name,
+      makeArr
+    );
+    pendingEvents.push(capability);
     try {
-      await this.#scripting.dispatchEventInSandbox({
-        id: "doc",
-        name: "WillPrint",
-      });
+      await this.#scripting.dispatchEventInSandbox({ id: "doc", name });
     } catch (ex) {
-      this.#willPrintCapability.resolve();
-      this.#willPrintCapability = null;
+      const index = pendingEvents.indexOf(capability);
+      if (index >= 0) {
+        pendingEvents.splice(index, 1);
+      }
       throw ex;
     }
 
-    await this.#willPrintCapability.promise;
+    await capability.promise;
   }
 
   async dispatchDidPrint() {
@@ -367,9 +398,11 @@ class PDFScriptingManager {
           }
           break;
         case "WillPrintFinished":
-          this.#willPrintCapability?.resolve();
-          this.#willPrintCapability = null;
+        case "WillSaveFinished": {
+          const name = command.slice(0, -"Finished".length);
+          this.#pendingDocEvents.get(name)?.shift()?.resolve();
           break;
+        }
       }
       return;
     }
@@ -474,6 +507,7 @@ class PDFScriptingManager {
 
   async #destroyScripting() {
     this.#objectIds = null;
+    this.#sandboxCreated = false;
 
     if (!this.#scripting) {
       this.#pdfDocument = null;
@@ -499,8 +533,12 @@ class PDFScriptingManager {
       await this.#scripting.destroySandbox();
     } catch {}
 
-    this.#willPrintCapability?.reject(new Error("Scripting destroyed."));
-    this.#willPrintCapability = null;
+    for (const pendingEvents of this.#pendingDocEvents.values()) {
+      for (const capability of pendingEvents) {
+        capability.reject(new Error("Scripting destroyed."));
+      }
+    }
+    this.#pendingDocEvents.clear();
 
     this.#eventAC?.abort();
     this.#eventAC = null;
