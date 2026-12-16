@@ -8,7 +8,8 @@
 //   1. Every "Sentinel: <path> :: <regex>" line matches its file.
 //   2. Every registry entry has a sentinel, or "Status: absorbed upstream".
 //
-// --coverage <tag>  (run after the merge, with the NEW upstream tag)
+// --coverage <tag>  (run after the merge, with the NEW upstream tag; it compares
+//   the working tree with <tag>, so it also works before you commit the merge)
 //   3. Every file that differs from <tag> is named in customizations.md.
 //      A file that is not named is an unregistered customization.
 //   4. Every active entry names at least one file that still differs from <tag>.
@@ -107,7 +108,7 @@ for (const e of entries) {
 // ---- 3 and 4: coverage --------------------------------------------------
 const tag = argValue("--coverage");
 if (tag) {
-  const diffFiles = execFileSync("git", ["diff", "--name-only", tag, "HEAD"], {
+  const diffFiles = execFileSync("git", ["diff", "--name-only", tag], {
     cwd: repoRoot,
     encoding: "utf8",
   })

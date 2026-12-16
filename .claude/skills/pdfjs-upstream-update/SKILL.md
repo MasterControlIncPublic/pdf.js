@@ -118,7 +118,7 @@ Read `webdriver-contract.md` first. The FRS documents are optional.
    - "No registry entry names it" means an unregistered customization. Add an entry.
    - "None of its files differ" means Mozilla probably absorbed the change.
      Check, then mark the entry `Status: absorbed upstream`. Keep a behavior test.
-2. Review the diff hunk by hunk: `git diff v<tag> HEAD -- <file>` for each
+2. Review the diff hunk by hunk: `git diff v<tag> -- <file>` for each
    remaining file. The script works per file only. Every hunk must trace to a
    registry entry. If a hunk has no entry, add one. If an entry has no hunk,
    it is stale. Also read the README for claims that the registry does not have.
