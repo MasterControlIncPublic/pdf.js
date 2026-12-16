@@ -30,7 +30,9 @@ Test case IDs (TC-xx) come from the Confluence page
 - Detail: Tasks `mc-build`, `mc-deploy-snapshot`, `mc-deploy-release`.
   `isReleaseBranch()` treats only `mc-master` as a release branch. Other
   branches get a `-SNAPSHOT` suffix. Upload reads the environment variables
-  `mc_artifactory_user` and `mc_artifactory_api_key`.
+  `mc_artifactory_user` and `mc_artifactory_api_key`. The MC dependency
+  `gulp-artifactory-upload` sits among Mozilla's `package.json` lines. Mozilla
+  changes those lines often, so keep the MC line when you resolve conflicts.
 - Sentinel: gulpfile.mjs :: gulp\.task\(\s*"mc-build"
 - Sentinel: gulpfile.mjs :: function isReleaseBranch
 - Detail (build): `mc-build` runs `clean` and `generic`. The build is **not
@@ -131,9 +133,9 @@ Test case IDs (TC-xx) come from the Confluence page
 - Test: TC-14. The test file `kangxi-search-test.pdf` is attached to the
   Confluence page "Test Plan: PDF Viewer Component". Do not commit the PDF to
   this repo. The HTML source is in `test-data/kangxi-search-test.html`. To
-  rebuild the PDF, print that HTML to PDF with Chrome (font: Yu Gothic), then
-  check with `pdftotext` that the text has Kangxi code points and no standard
-  CJK characters (a standard character in the file makes the test pass without NFKC).
+  rebuild the PDF, print that HTML to PDF with Chrome, then check with
+  `pdftotext` that the text has Kangxi code points and no standard CJK
+  characters. A standard character in the file makes the test pass without NFKC.
 
 ### MC-FND-02 Find scrolls only the viewer container
 - Files: `web/pdf_find_controller.js`
@@ -209,13 +211,13 @@ Test case IDs (TC-xx) come from the Confluence page
 - Files: `web/viewer.html`
 - Sentinel: web/viewer.html :: oncontextmenu="return false;"
 - Sentinel: web/viewer.html :: id="mainContainer" class="disablePrint"
-- **Known issue (checked 2026-12 on the 6.3 build and again on a trial merge of v6.5.438):**
-  the context menu is NOT blocked. The generic build has a Content-Security-Policy
-  meta tag (`script-src 'self'`). It blocks the inline `oncontextmenu` handler
-  ("Executing inline event handler violates ... Content Security Policy" in the
-  console). The `disablePrint` class is not affected. To fix it, add a
-  `contextmenu` listener in `web/viewer.js` and keep the sentinel for it. The
-  sentinel for the attribute proves only that the text is present.
+- **Known issue (to confirm inside MC):** the context menu may not be blocked.
+  The generic build has a Content-Security-Policy meta tag (`script-src 'self'`)
+  that blocks inline handlers, so the `oncontextmenu` attribute may not run. The
+  console shows "Executing inline event handler violates ... Content Security
+  Policy". The `disablePrint` class is not affected. If it is a defect inside
+  MC, add a `contextmenu` listener in `web/viewer.js`. The sentinel proves only
+  that the attribute text is present. Remove this note when it is resolved.
 - Test: Right-click the viewer. No menu must appear (fails now). Browser print
   must not show the viewer.
 
@@ -251,7 +253,13 @@ Test case IDs (TC-xx) come from the Confluence page
 - Detail: `color-scheme: only light`. `--mc-*` custom properties on `:root`.
   The `global-complete.css` link points to the MasterControl site CSS. The
   site CSS file is a build artifact and is **not** in this repo.
+  MC overrides some upstream `:root` variables. Keep these overrides when
+  Mozilla adds or changes variables around them, and check the toggled toolbar
+  buttons and dropdowns by eye: `--toggled-btn-color: none`,
+  `--dropdown-btn-bg-color` (white) and `--dropdown-btn-border`.
 - Sentinel: web/viewer.css :: color-scheme: only light
+- Sentinel: web/viewer.css :: --toggled-btn-color: none
+- Sentinel: web/viewer.css :: --dropdown-btn-border: 1px solid var\(--field-border-color\)
 - Sentinel: web/viewer.css :: --mc-toolbar-bg-color
 - Sentinel: web/viewer.html :: global-complete\.css
 - Test: TC-06, TC-08.
@@ -295,10 +303,9 @@ Test case IDs (TC-xx) come from the Confluence page
 
 ### MC-FIX-01 File loading double-encoding
 - Files: `web/app.js`
-- Status: **absorbed upstream.** MC's workaround (`new URL(file, location)`,
-  commit 354242cfa, 2025-09) is gone. Mozilla fixed issues 20137 and 19990 in
-  commit 0ac3b8868 (2026-08-05, first in v6.3.289). The QX-33029 merge removed
-  the MC code. The README was not updated, so the old claim stayed there.
+- Status: **absorbed upstream.** Mozilla fixed issues 20137 and 19990 (commit
+  0ac3b8868, first in v6.3.289). MC no longer has its own change in `web/app.js`
+  for this.
 - Sentinel: web/app.js :: URL\.parse\(file\)\?\.href
   (This proves that Mozilla's fix is still in place. If it fails, MC needs its
   own fix again.)

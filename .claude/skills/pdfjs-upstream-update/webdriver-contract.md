@@ -60,7 +60,7 @@ Search the test folders in the site for these words:
 `pdf_viewer`, `PDF_Viewer`, `Inline_pdf_viewer`, `inline_pdf_viewer`, `view_pdf`.
 Test files are in
 `services/presentation/tests/gems/mastercontrol-test-suite/lib/mastercontrol-test-suite/tests/`.
-At the audit (2026-12), 92 files matched. Group them by folder
+About 90 files matched at the last audit. Group them by folder
 (`validation/frs`, `validation/urs`, `e2e/...`) when you show them to the user.
 
 Choose the tests to run from the changes in this merge. For example, if
@@ -91,19 +91,8 @@ them.
   navigation, zoom, find, print, details tabs). Confirm that the merged viewer
   still has each action. Tell the user that the FRS check was skipped.
 
-Snapshot from FRS v2027.1 (orientation only, not used for gating):
-
-| FRS | Requirement (short) | Test ID |
-| --- | --- | --- |
-| PDF Publishing 4.1.1 | Native and PDF versions have the same content | S-03094 |
-| PDF Publishing 4.2 | Published main file can be viewed in the browser | S-14506 |
-| PDF Publishing 4.2.1.1 | Details tab shows document data | S-13092 |
-| PDF Publishing 4.2.1.2 | Attachments and Links tab | S-13295 |
-| PDF Publishing 4.2.1.3 | Custom Fields tab | S-13294 |
-| PDF Publishing 4.2.1.4 | Workflow tab | S-16162 |
-| PDF Publishing 4.2.2 | InfoCard opens from the inline viewer | S-13870 |
-| PDF Publishing 4.2.3 / 4.2.4 | Published and native files download from the viewer | S-13228 |
-| Documents 7.7 | Start a Real-Time collaboration from the PDF viewer | S-17753 |
-
-These tests are good additions to the smoke subset. They cover the FRS 4.2
-requirements and the find function, which the smoke subset does not cover.
+FRS rows that name viewer tests (at FRS v2027.1; check the current FRS): PDF
+Publishing 4.1.1 and 4.2.x (`S-03094`, `S-14506`, `S-13092`, `S-13295`,
+`S-13294`, `S-16162`, `S-13870`, `S-13228`) and Documents 7.7 (`S-17753`). These
+tests are good additions to the smoke subset, because they cover FRS 4.2 and the
+find function, which the smoke subset does not cover.

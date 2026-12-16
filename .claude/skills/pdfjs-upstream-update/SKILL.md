@@ -104,7 +104,7 @@ Read `webdriver-contract.md` first. The FRS documents are optional.
    `git ls-remote --heads origin <name>`. If the name exists, **stop and ask the
    user.** Another person may have started the same update.
 1. `git switch -c <JIRA>_merge-mozilla-v<tag>-into-mc-master mc-master`
-   (the last one was `QX-33029-merge-mozilla-v6.3.289-into-mc-master`).
+   (for example `QX-12345_merge-mozilla-v6.3.289-into-mc-master`).
 2. `git merge v<tag>`.
 3. Resolve conflicts one file at a time. For each file, find its entries in
    `customizations.md`. Keep the upstream change **and** the MC change.
@@ -149,13 +149,12 @@ Read `webdriver-contract.md` first. The FRS documents are optional.
    `web` folders. Unzip the `mc-build` zip there. Do not delete other site files.
    Do not use `git reset --hard` in the site folder.
 4. **Test plan page.** Ask the user if you should create the test plan. If yes:
-   - Find the most recent page whose title matches
-     `<JIRA> - <year> Q<n> PDF.js update - Test Plan`.
-     Last known: "QX-33029 - 2026 Q4 PDF.js update - Test Plan" (page ID 3152117798,
-     parent page 1295712382, space `PDFBombs`).
-     The master page is "Test Plan: PDF Viewer Component" (page ID 969671714).
-   - Create a copy under the same parent (ask if the parent changed). Use this
-     story's key and the Mozilla version in the title. Clear the Result column.
+   - The master page is "Test Plan: PDF Viewer Component" (page ID 969671714,
+     space `PDFBombs`). Past copies are children of page 1295712382, with titles
+     that end in "PDF.js update - Test Plan". Find the most recent copy and use
+     its title pattern. Check that the parent is still the same.
+   - Create a copy of the master page under that parent (ask if the parent
+     changed). Use this story's key in the title. Clear the Result column.
    - Add a row for each registry entry whose `Test:` line has no test plan case
      (TC-xx) and no WebDriver test.
    - The Kangxi file `kangxi-search-test.pdf` is attached to the master page.
@@ -237,7 +236,7 @@ usually has local changes that are not yours (for example `cacerts`).
    branch is `master`. A FedRAMP or release-branch update needs its own Jira
    story and branch. Ask the user if they want that.
 2. Branch name: `<JIRA>_update-PDF.js_mozilla-v<tag>_Master_Version<major>.<minor>`.
-   Example: `QX-37066_update-PDF.js_mozilla-v6.5.438_Master_Version2027.2`.
+   Example: `QX-12345_update-PDF.js_mozilla-v6.5.438_Master_Version2027.2`.
    Check that the name is free (`git branch --list`, `git ls-remote --heads origin <name>`).
    If it exists, **stop and ask the user.** Another person may have started.
 3. Fetch, then create the branch from `origin/master`:
