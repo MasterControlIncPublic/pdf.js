@@ -90,7 +90,7 @@ This builds PDF.js quickly for development. The result is not minified or packag
 
     $ gulp mc-build
 
-This builds PDF.js in a minified form and puts it in a zip file named `mcPDFjs-<version>.zip`. We deploy this file to Artifactory.
+This builds the `generic` viewer (not minified, because Mozilla removed the minified viewer) and puts it in a zip file named `mcPDFjs-<version>.zip`. We deploy this file to Artifactory.
 
 Copy the result (or unzip the MC artifact) into `<site>/services/StaticContent/js/PDFjs/`. The folder must contain the `build` and `web` folders.
 

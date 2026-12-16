@@ -33,6 +33,10 @@ Test case IDs (TC-xx) come from the Confluence page
   `mc_artifactory_user` and `mc_artifactory_api_key`.
 - Sentinel: gulpfile.mjs :: gulp\.task\(\s*"mc-build"
 - Sentinel: gulpfile.mjs :: function isReleaseBranch
+- Detail (build): `mc-build` runs `clean` and `generic`. The build is **not
+  minified**. MC changed it from `minified` to `generic` on 2024-06-03 (commit
+  8989bd44b), because Mozilla removed the minified viewer. Every release since
+  v4.10.133-mc is unminified.
 - Detail (tags): `mc-tag` creates the annotated tag `v<version>-mc` for the build
   and refuses on wrong branch, dirty tree, stale build, or an existing tag.
   `--push` pushes it. `mc-build` prints a reminder. `getMozillaBaseTag()` writes
