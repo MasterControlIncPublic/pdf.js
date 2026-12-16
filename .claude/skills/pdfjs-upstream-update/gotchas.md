@@ -33,10 +33,11 @@ Write in Simplified Technical English (short sentences, active voice).
   new workflow files. Check each new upload step for `fail_ci_if_error`.
 - **Lint failures after a merge.** The v6.3.289 merge needed a separate lint-fix
   commit. Run `npx gulp lint` before you push.
-- **Snapshot and release deploy tasks are broken** (QX-18361). Do not use
-  `gulp mc-deploy-snapshot` or `mc-deploy-release`. Build with `gulp mc-build`
-  and upload the zip with
+- **Snapshot and release deploy tasks are broken** (QX-18361). The preferred
+  tasks are `gulp mc-deploy-snapshot` and `mc-deploy-release`. Until we fix them,
+  build with `gulp mc-build` and upload the zip with
   [generic-artifactory-zip-uploader](https://github.com/MasterControlInc/generic-artifactory-zip-uploader).
+  When the tasks work again, update the README, `SKILL.md` and this item.
 - **Version number.** `mc-build` gets the version from the commit count since
   `pdfjs.config` `baseVersion`. The MC number (for example 6.3.415) is not the
   Mozilla number (6.3.289). Make sure the tag message says both.

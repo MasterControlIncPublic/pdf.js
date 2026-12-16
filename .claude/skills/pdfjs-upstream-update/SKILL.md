@@ -5,7 +5,9 @@ description: Merge a Mozilla pdf.js release into MasterControl's mc-master fork 
 
 # Update the pdf.js fork from a Mozilla release
 
-Start phrase example: "I'm working on QX-XXXXX. It is the pdf.js update. Get started."
+Start the skill with the slash command `/pdfjs-upstream-update QX-XXXXX` (the Jira key is
+the argument). You can also say: "I'm working on QX-XXXXX. It is the pdf.js
+update. Get started."
 
 Write all new documentation in ASD-STE100 Simplified Technical English.
 
@@ -31,7 +33,10 @@ Read all three documents before phase 1.
   or `tests.txt`; open a PR.
 - `master` must stay an exact copy of Mozilla's `master`. Never commit MC work to it.
 - Use a merge commit for the upstream merge. Never squash it.
-- Do not run `gulp mc-deploy-snapshot` or `mc-deploy-release` (they are broken).
+- The tasks `gulp mc-deploy-snapshot` and `mc-deploy-release` are the preferred
+  way to deploy, but they are broken now (QX-18361). Until they work, use the
+  manual upload with the generic-artifactory-zip-uploader. If the README says
+  that the tasks work again, use them (ask the user first).
 - Do not use `git reset --hard` on an MC site folder. Do not use git worktrees.
 - If a step fails in a way that the documents do not cover, stop and ask.
 - Put every question to the user in one numbered list at the end of your message.
