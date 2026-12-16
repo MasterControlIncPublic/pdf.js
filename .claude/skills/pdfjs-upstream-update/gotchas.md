@@ -34,6 +34,14 @@ Write in Simplified Technical English (short sentences, active voice).
   new blocks conflict. Keep both. Check that new upstream CSS variables
   (for example `--toggled-btn-text-color`) are not hidden by an MC override.
 
+- **Import order lint error after the merge.** After you keep both imports in
+  `gulpfile.mjs`, `gulp lint` fails with `sort-imports` ("multiple" before
+  "single"). Put `import { Marked, TextRenderer } from "marked";` before
+  `import artifactoryUpload ...`.
+- **`--toggled-btn-color: none` (viewer.css) is an MC override.** Keep it when
+  Mozilla adds variables around it, and check the toggled toolbar buttons by eye.
+  Also keep MC's `--dropdown-btn-bg-color` and `--dropdown-btn-border`.
+
 ## Build and CI
 
 - **`package-lock.json` drift.** Keep the lock file equal to the upstream lock

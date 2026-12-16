@@ -196,7 +196,15 @@ Test case IDs (TC-xx) come from the Confluence page
 - Files: `web/viewer.html`
 - Sentinel: web/viewer.html :: oncontextmenu="return false;"
 - Sentinel: web/viewer.html :: id="mainContainer" class="disablePrint"
-- Test: Right-click the viewer. No menu appears. Browser print must not show the viewer.
+- **Known issue (checked 2026-12 on build 6.3.418 and a trial 6.5.572 build):**
+  the context menu is NOT blocked. The generic build has a Content-Security-Policy
+  meta tag (`script-src 'self'`). It blocks the inline `oncontextmenu` handler
+  ("Executing inline event handler violates ... Content Security Policy" in the
+  console). The `disablePrint` class is not affected. To fix it, add a
+  `contextmenu` listener in `web/viewer.js` and keep the sentinel for it. The
+  sentinel for the attribute proves only that the text is present.
+- Test: Right-click the viewer. No menu must appear (fails now). Browser print
+  must not show the viewer.
 
 ### MC-RST-07 Text-field widgets do not use their own canvas
 - Files: `src/core/annotation.js`
