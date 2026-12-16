@@ -189,8 +189,12 @@ No commits may follow it.
    when it merges. The user must add the "trigger pipeline" label.
 2. After the PR merges, build from `mc-master` (`gulp mc-build`) on a clean tree.
 3. The user uploads the zip with the generic-artifactory-zip-uploader.
-4. Tag the build: `git tag -a v<version>-mc -m "Release v<version>-mc"`, then
-   `git push --tags origin mc-master`. (Open item: automate this.)
-5. Tell the user which file in the MC site repo gets the new version:
+4. Tag the build: run `npx gulp mc-tag` on `mc-master`. The tag is
+   `v<version>-mc` and its message holds the Mozilla base. Ask the user before
+   `npx gulp mc-tag --push` (or show the push command).
+5. Ask the user if you may add a Jira comment on the story with the artifact
+   version, the tag name and the Mozilla base tag. The merge PR title already has
+   the Mozilla version.
+6. Tell the user which file in the MC site repo gets the new version:
    `gradle/dependencies.gradle` (`mcPDFjs`).
    Do not change it unless the user asks.

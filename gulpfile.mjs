@@ -1251,6 +1251,24 @@ gulp.task("release-brotli", async function (done) {
   done();
 });
 
+// MC: nearest Mozilla release tag that mc-master contains (MC tags end in -mc).
+function getMozillaBaseTag() {
+  const result = spawnSync(
+    "git",
+    [
+      "describe",
+      "--tags",
+      "--abbrev=0",
+      "--match",
+      "v[0-9]*",
+      "--exclude",
+      "*-mc",
+    ],
+    { encoding: "utf8" }
+  );
+  return result.status === 0 ? result.stdout.trim() : "unknown";
+}
+
 function createBuildNumber(done) {
   console.log("\n### Getting extension build number");
 
@@ -1281,6 +1299,8 @@ function createBuildNumber(done) {
               version,
               build: buildNumber,
               commit: buildCommit,
+              // MC: the Mozilla release that this build is based on.
+              mozillaBase: getMozillaBaseTag(),
             },
             null,
             2
@@ -3215,11 +3235,104 @@ gulp.task(
           .pipe(gulp.dest(BUILD_DIR))
           .on("end", function () {
             console.log("Built distribution file: " + targetName);
+            printTagReminder();
             done();
           });
       });
   })
 );
+
+function mcGit(args) {
+  return spawnSync("git", args, { encoding: "utf8" });
+}
+
+function getMcTagName() {
+  return `v${getVersionJSON().version}-mc`;
+}
+
+function printTagReminder() {
+  if (!isReleaseBranch()) {
+    return;
+  }
+  const tagName = getMcTagName();
+  if (
+    mcGit(["rev-parse", "-q", "--verify", `refs/tags/${tagName}`]).status === 0
+  ) {
+    console.log(`### Tag ${tagName} already exists locally.`);
+  } else {
+    console.log(
+      `### Tag ${tagName} does not exist. After you upload the zip, run: npx gulp mc-tag`
+    );
+  }
+}
+
+// MC: tag the commit that `mc-build` built. Run it after `mc-build`.
+// Add --push to push the tag to origin.
+gulp.task("mc-tag", function mcTag(done) {
+  const fail = message => {
+    console.log("### mc-tag: " + message);
+    process.exit(1);
+  };
+  if (!isReleaseBranch()) {
+    fail("Tag only builds from mc-master.");
+  }
+  if (mcGit(["status", "--porcelain", "--untracked-files=no"]).stdout.trim()) {
+    fail("The working tree has uncommitted changes. Commit or stash them.");
+  }
+  if (!fs.existsSync(BUILD_DIR + "version.json")) {
+    fail("No build found. Run `npx gulp mc-build` first.");
+  }
+  const { version, commit, mozillaBase } = getVersionJSON();
+  const head = mcGit(["rev-parse", "HEAD"]).stdout.trim();
+  if (!commit || !head.startsWith(commit)) {
+    fail(
+      `The build is from commit ${commit}, but HEAD is ${head.slice(0, 9)}. Build again.`
+    );
+  }
+  const tagName = getMcTagName();
+  if (
+    mcGit(["rev-parse", "-q", "--verify", `refs/tags/${tagName}`]).status === 0
+  ) {
+    fail(`Tag ${tagName} already exists locally.`);
+  }
+  const remote = mcGit([
+    "ls-remote",
+    "--tags",
+    "origin",
+    `refs/tags/${tagName}`,
+  ]);
+  if (remote.status !== 0) {
+    console.log(
+      "### mc-tag: could not check origin for an existing tag. Check it yourself."
+    );
+  } else if (remote.stdout.trim()) {
+    fail(`Tag ${tagName} already exists on origin.`);
+  }
+  const message = [
+    `Release ${tagName}`,
+    "",
+    `Mozilla base: ${mozillaBase}`,
+    `Artifact: mcPDFjs-${version}.zip`,
+    `Built from commit: ${head}`,
+  ].join("\n");
+  const created = mcGit(["tag", "-a", tagName, "-m", message]);
+  if (created.status !== 0) {
+    fail("git tag failed: " + created.stderr);
+  }
+  console.log(`### Created tag ${tagName} (Mozilla base ${mozillaBase}).`);
+  if (process.argv.includes("--push")) {
+    const pushed = mcGit(["push", "origin", tagName]);
+    if (pushed.status !== 0) {
+      fail("git push failed: " + pushed.stderr);
+    }
+    console.log(`### Pushed ${tagName} to origin.`);
+  } else {
+    console.log(
+      `### Push it with: git push origin ${tagName}   (or run mc-tag --push)`
+    );
+  }
+  done();
+});
 
 gulp.task(
   "mc-deploy-snapshot",
@@ -3233,6 +3346,7 @@ gulp.task(
   "mc-deploy-release",
   gulp.series("mc-build", function deployRelease(done) {
     mcDeploy(getDeployUrl(true), done);
+    printTagReminder();
     done();
   })
 );

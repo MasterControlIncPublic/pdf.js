@@ -18,10 +18,10 @@ Write in Simplified Technical English (short sentences, active voice).
   also left wrong conflict resolutions (for example find-bar labels, v5.4.624).
   After each merge, run the sentinel script and look at the whole `viewer.html`
   diff against the upstream tag, not only the conflict hunks.
-- **No `-mc` tag for the latest release.** The newest `-mc` tag is
-  `v5.4.739-mc`. The site pins `mcPDFjs 6.3.415` and has no matching tag.
-  Open item: tag each release, and consider a script that tags after `mc-build`.
-  The tag pattern `v<version>-mc` is the current rule.
+- **Tag every release with `gulp mc-tag`.** The 6.x releases had no `-mc` tag
+  until `v6.3.415-mc` was added by hand on 2026-12 (commit `ca483c74c`). The tag
+  name is `v<artifact version>-mc`. The Mozilla base is in the tag message and in
+  `version.json` (`mozillaBase`), not in the name.
 
 ## Build and CI
 

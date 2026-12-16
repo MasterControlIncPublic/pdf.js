@@ -33,8 +33,16 @@ Test case IDs (TC-xx) come from the Confluence page
   `mc_artifactory_user` and `mc_artifactory_api_key`.
 - Sentinel: gulpfile.mjs :: gulp\.task\(\s*"mc-build"
 - Sentinel: gulpfile.mjs :: function isReleaseBranch
+- Detail (tags): `mc-tag` creates the annotated tag `v<version>-mc` for the build
+  and refuses on wrong branch, dirty tree, stale build, or an existing tag.
+  `--push` pushes it. `mc-build` prints a reminder. `getMozillaBaseTag()` writes
+  `mozillaBase` into `build/version.json` and the tag message has it too.
 - Sentinel: package.json :: gulp-artifactory-upload
-- Test: Run `npx gulp mc-build`. A file `build/mcPDFjs-<version>.zip` must exist.
+- Sentinel: gulpfile.mjs :: gulp\.task\("mc-tag"
+- Sentinel: gulpfile.mjs :: mozillaBase: getMozillaBaseTag\(\)
+- Test: Run `npx gulp mc-build`. A file `build/mcPDFjs-<version>.zip` must exist,
+  and `build/version.json` must have `mozillaBase`. On `mc-master`, `npx gulp mc-tag`
+  must create `v<version>-mc` and its message must show the Mozilla base.
 
 ### MC-BLD-02 `lint-licenses` exemption for `web/mc_options.js`
 - Files: `gulpfile.mjs`

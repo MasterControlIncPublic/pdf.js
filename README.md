@@ -125,14 +125,20 @@ Preferred: `$ gulp mc-deploy-snapshot`. Until the task works, use the workaround
 
 Preferred: `$ gulp mc-deploy-release`. Before you run it, make sure that the version in `pdfjs.config` is correct. Until the task works, use the workaround above.
 
-Tag the commit that you deployed. Push the tag to the repository. Use commands like these:
+Tag the commit that you deployed. Run this task on `mc-master` after `mc-build` and after you upload the zip file:
 
-    $ git tag -a v3.1.37-mc -m "Release v3.1.37-mc"
-    $ git push --tags origin mc-master
+    $ npx gulp mc-tag
 
-Our tag pattern is `v[versionNumber]-mc`, for example `v3.1.37-mc`. This pattern shows that the build is from a different branch than the Mozilla builds. The commit count that makes the automatic version number is different on `mc-master` so the MC version number is usually behind the Mozilla PDF.js number.
+The task refuses to run if you are not on `mc-master`, if the working tree has uncommitted changes, if HEAD is not the commit that `mc-build` built, or if the tag already exists. Add `--push` to push the tag to `origin`. Without `--push`, the task prints the push command. `mc-build` also prints a reminder when the tag does not exist.
 
-TODO: Consider a change to the tag pattern to show the Mozilla tag and the version that the `mc-build` process made. Example: `v4.3.136-moz_v4.3.238-mc` or `v4.3.136-mc238`. Also consider a script that creates the tag after `mc-delpoy-release`.
+Our tag pattern is `v<version>-mc`, for example `v6.3.415-mc`. The version is the version of the `mcPDFjs` artifact, so you can find the tag from the version in `gradle/dependencies.gradle` without a lookup. The `-mc` suffix shows that the build is from `mc-master` and not from Mozilla. The commit count that makes the version number is different on `mc-master`, so the MC version number is usually behind the Mozilla PDF.js number.
+
+The Mozilla release that the build is based on is not in the tag name. It is in these places:
+- The tag message. Show it with `git tag -n9 v6.3.415-mc`.
+- `version.json` in the artifact (the `mozillaBase` field).
+- The Jira story (a comment with the artifact version, the tag, and the Mozilla base) and the title of the merge PR.
+
+TODO: When `mc-deploy-release` works again, run `mc-tag` at the end of that task.
 
 # ORIGINAL README BELOW
 # PDF.js [![CI](https://github.com/mozilla/pdf.js/actions/workflows/ci.yml/badge.svg?query=branch%3Amaster)](https://github.com/mozilla/pdf.js/actions/workflows/ci.yml?query=branch%3Amaster) [![codecov](https://codecov.io/gh/mozilla/pdf.js/branch/master/graph/badge.svg)](https://codecov.io/gh/mozilla/pdf.js)
