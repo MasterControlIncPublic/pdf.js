@@ -65,6 +65,19 @@ Write in Simplified Technical English (short sentences, active voice).
 - **Build on a clean tree.** Uncommitted changes go into the zip.
 - **Only `mc-master` builds a release name.** Other branches get `-SNAPSHOT`.
 
+## MC site repository
+
+- **Installed sites hold other people's changes and local files** (for example
+  `cacerts`, `MediaPlayer.cfc`). Touch only your files. Never stash, clean or
+  hard-reset (see phase 10 in `SKILL.md`).
+- **`trigger pipeline` merges the PR.** Never add it. A red `pr-head` is normal
+  without it.
+- **`Test Only` and `#REQUIRES ...#` in a PR title are pipeline flags.** They
+  do not describe the PR contents.
+- **Past PR names (mastercontrol):** #5762 `QX-33029-merge-mozilla-v6.3.289-into-mc-master`,
+  #4199 `QX-27623_updatePDFjs_v5.4.624_master`. New pattern:
+  `<JIRA>_update-PDF.js_mozilla-v<tag>_Master_Version<major>.<minor>`.
+
 ## Viewer
 
 - **Themed site CSS is not in this repo.** `viewer.html` links

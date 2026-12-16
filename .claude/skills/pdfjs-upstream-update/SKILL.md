@@ -100,6 +100,9 @@ Read `webdriver-contract.md` first. The FRS documents are optional.
 
 ## Phase 5 - Merge
 
+0. Check that the branch name is free: `git branch --list <name>` and
+   `git ls-remote --heads origin <name>`. If the name exists, **stop and ask the
+   user.** Another person may have started the same update.
 1. `git switch -c <JIRA>_merge-mozilla-v<tag>-into-mc-master mc-master`
    (the last one was `QX-33029-merge-mozilla-v6.3.289-into-mc-master`).
 2. `git merge v<tag>`.
@@ -195,6 +198,49 @@ No commits may follow it.
 5. Ask the user if you may add a Jira comment on the story with the artifact
    version, the tag name and the Mozilla base tag. The merge PR title already has
    the Mozilla version.
-6. Tell the user which file in the MC site repo gets the new version:
-   `gradle/dependencies.gradle` (`mcPDFjs`).
-   Do not change it unless the user asks.
+6. Go to phase 10 (adopt the new version in the MC site).
+
+## Phase 10 - Adopt the new version in the MC site (optional, ask first)
+
+Ask the user if you should do this. Use the master MC site that the user gave in
+phase 7. Do not ask for the path again.
+
+**Rules for the site repository.** The site can be an installed site. It
+usually has local changes that are not yours (for example `cacerts`).
+- Change only the file you edit. Leave all other modified files alone.
+- Never run `git stash`, `git clean`, `git reset --hard`, `git checkout .`,
+  or `git checkout -- <path>` for files that you did not change.
+- Never use `git add -A`, `git add .` or `git commit -a`. Stage and commit by
+  path: `git commit -m "..." -- gradle/dependencies.gradle`.
+- Do not force a branch switch. If git refuses, stop and tell the user.
+- If `gradle/dependencies.gradle` already has changes that you did not make,
+  stop and ask.
+
+**Steps.**
+1. Read the site version from `mastercontrol.version` (for example `2027.2.0`).
+   The release label is `Version<major>.<minor>` (`Version2027.2`). The base
+   branch is `master`. A FedRAMP or release-branch update needs its own Jira
+   story and branch. Ask the user if they want that.
+2. Branch name: `<JIRA>_update-PDF.js_mozilla-v<tag>_Master_Version<major>.<minor>`.
+   Example: `QX-37066_update-PDF.js_mozilla-v6.5.438_Master_Version2027.2`.
+   Check that the name is free (`git branch --list`, `git ls-remote --heads origin <name>`).
+   If it exists, **stop and ask the user.** Another person may have started.
+3. Fetch, then create the branch from `origin/master`:
+   `git fetch origin` and `git switch -c <name> origin/master`. If the site is
+   on another branch with work in progress, ask first.
+4. Edit only the `mcPDFjs` line in `gradle/dependencies.gradle`
+   (`jsBundles(group: 'com.mastercontrol', name: 'mcPDFjs', version: '<v>', ext: 'zip')`).
+   Use the artifact version from the build, for example `6.5.573-SNAPSHOT` for a
+   test build, or the release version after the release.
+5. Commit only that file. Message: `<JIRA> update pdf.js with v<tag>`.
+   Ask before `git push -u origin <name>`.
+6. Ask before you open the PR (base `master`, in the repository of the site's
+   `origin`). Title: `<JIRA> update pdf.js with v<tag>`. For a provisional
+   pull request run (PPR), add `Test Only` and the tags from phase 7 option (c)
+   to the title. Keep the body short: what changed, the artifact version, and
+   links to the pdf.js PR and the test plan page.
+7. **Never add the `trigger pipeline` label.** The user adds it to say that the
+   PR is ready to merge, and the pipeline then merges the PR. A red `pr-head`
+   check before that label is normal. Do not report it as a defect.
+8. If you used a SNAPSHOT version, remind the user to change the pin to the
+   release version after the pdf.js release.
