@@ -148,7 +148,7 @@ if (args.includes("--webdriver") || (site && !tag)) {
   } else {
     const pagesDir = path.join(
       site,
-      "services/presentation/tests/gems/mastercontrol/lib/mastercontrol/pages"
+      "services/Presentation/tests/gems/mastercontrol/lib/mastercontrol/pages"
     );
     const viewerHtml = read(path.join(repoRoot, "web/viewer.html"));
     const webJs = fs
@@ -186,7 +186,7 @@ if (args.includes("--webdriver") || (site && !tag)) {
     }
     console.log(`WebDriver: ${ids} viewer id(s) checked against web/viewer.html.`);
     const smoke = /^Smoke:\s*(.+)$/m.exec(read(path.join(skillDir, "webdriver-contract.md")));
-    const testsRoot = path.join(site, "services/presentation/tests/gems");
+    const testsRoot = path.join(site, "services/Presentation/tests/gems");
     const allTests = [];
     const walk = dir => {
       for (const d of fs.readdirSync(dir, { withFileTypes: true })) {

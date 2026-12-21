@@ -31,7 +31,7 @@ The only hand-kept data here is the smoke subset (one line, checked by the scrip
 ## Page objects (in the master MC site)
 
 Path from the site root:
-`services/presentation/tests/gems/mastercontrol/lib/mastercontrol/pages/`
+`services/Presentation/tests/gems/mastercontrol/lib/mastercontrol/pages/`
 
 - `pdf_viewer.rb` - class `PDF_Viewer`. Works in the frame `pdf_viewer_frame`.
   The locators with a `frame` argument belong to pdf.js. The others belong to
@@ -59,7 +59,7 @@ The iframe name `pdf_viewer_frame` is set by the MC site page
 Search the test folders in the site for these words:
 `pdf_viewer`, `PDF_Viewer`, `Inline_pdf_viewer`, `inline_pdf_viewer`, `view_pdf`.
 Test files are in
-`services/presentation/tests/gems/mastercontrol-test-suite/lib/mastercontrol-test-suite/tests/`.
+`services/Presentation/tests/gems/mastercontrol-test-suite/lib/mastercontrol-test-suite/tests/`.
 About 90 files matched at the last audit. Group them by folder
 (`validation/frs`, `validation/urs`, `e2e/...`) when you show them to the user.
 
