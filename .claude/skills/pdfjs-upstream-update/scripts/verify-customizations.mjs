@@ -208,6 +208,24 @@ function readGuideData(guidePath) {
 const site = argValue("--webdriver") ?? process.env.MC_SITE_PATH;
 if (args.includes("--webdriver") || (site && !tag)) {
   const guidePath = site ? path.join(site, INTERNAL_GUIDE) : undefined;
+  if (site) {
+    // Show which site is used, so that the user can see if it is the right one.
+    const gitOut = a => {
+      try {
+        return execFileSync("git", ["-C", site, ...a], { encoding: "utf8" }).trim();
+      } catch {
+        return "unknown";
+      }
+    };
+    const versionFile = path.join(site, "mastercontrol.version");
+    const siteVersion = fs.existsSync(versionFile)
+      ? read(versionFile).trim()
+      : "not found";
+    console.log(
+      `Site: ${site} (branch ${gitOut(["branch", "--show-current"])}, ` +
+        `mastercontrol.version ${siteVersion}). Check that this is the site you want.`
+    );
+  }
   if (!site) {
     console.log("SKIP WebDriver checks: no site given and MC_SITE_PATH is not set.");
   } else if (!fs.existsSync(guidePath)) {

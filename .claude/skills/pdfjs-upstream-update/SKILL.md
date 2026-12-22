@@ -85,16 +85,31 @@ ask the user for the details.
      (mark the entry `Status: absorbed upstream`); or the customization was lost
      (tell the user before you continue, because it needs its own fix).
 
-7. **Find the target MC site and the internal guide.** The target site is the MC
-   site checkout for the branch that this update goes to: `master`, or a release
-   branch if the update is for a released version. Ask the user which branch it
-   is (the default is `master`). Check the user environment
-   variable `MC_SITE_PATH`. If it is not set, ask the user for the path (it is
-   different for each person), then ask if you may set `MC_SITE_PATH` as a user
-   environment variable for next time. Read
-   `<site>/docs/pdfjs-update.md`. Until the guide is merged
-   into the MC site repository, it exists only on its feature branch. If the
-   file is not on disk, ask the user to check out that branch in the site.
+7. **Find the target MC site, confirm it with the user, and read the internal
+   guide.** The target site is the MC site checkout for the branch that this
+   update goes to: `master`, or a release branch if the update is for a released
+   version. Ask the user which branch it is (the default is `master`).
+   - Get the site path from the user environment variable `MC_SITE_PATH`. If it is
+     not set, ask the user for the path (it is different for each person).
+   - **Confirm the site on every run, even when `MC_SITE_PATH` is set.** The
+     variable is only a default, and it can point to the wrong site. Show the
+     user what you found and ask if it is the right site for this run:
+     - the path;
+     - the current branch (`git -C <path> branch --show-current`);
+     - the version in `<path>/mastercontrol.version`;
+     - the target branch for the update.
+   - **Check that the site fits the target branch.** Run `git -C <path> fetch origin`
+     (read only). Compare `mastercontrol.version` in the working tree with
+     `git -C <path> show origin/<target branch>:mastercontrol.version`. If they
+     differ, or if the site is on a branch that is neither the target branch nor
+     the user's own branch for this story, **stop and ask**. Do not continue with
+     a site that the user has not confirmed.
+   - After the user confirms, ask if you may set `MC_SITE_PATH` as a user
+     environment variable for next time. The confirmation is still needed on each
+     run.
+   - Read `<site>/docs/pdfjs-update.md`. Until the guide is merged into the MC
+     site repository, it exists only on its feature branch. If the file is not on
+     disk, ask the user to check out that branch in the site.
 
 ## Phase 2 - Release survey (user chooses the tag)
 
