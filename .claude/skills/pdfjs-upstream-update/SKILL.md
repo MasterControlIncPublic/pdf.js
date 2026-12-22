@@ -256,8 +256,8 @@ can be an installed site. It usually has local changes that are not yours.
    site build.
 4. **MC feature branch (ask first for each step).** Follow "Rules for the MC site
    repository" above and section "MC site branch and PR" of the internal guide:
-   the branch name, the one line to change, the commit message, and the PR
-   title and flags. If the branch already exists because the user made it for
+   the branch name, the files and lines to change (the pin and the license
+   inventory), the commit message, and the PR title and flags. If the branch already exists because the user made it for
    this story (for example to hold the internal guide), ask the user if you
    should use it. Do not use it without asking. Use the snapshot version in the pin. Ask before you push and
    before you open the PR. Never add the label that merges the PR.
@@ -307,7 +307,8 @@ approval and merges. No commit may follow the merge unless something went wrong.
 6. Ask the user if you may add a Jira comment on the story with the artifact
    version, the tag name and the Mozilla base tag.
 7. **Update the MC feature branch** to the release version (same rules as phase
-   8, step 4: edit and commit only that line, ask before the push). Ask the
+   8, step 4: edit and commit only the lines that the internal guide names, ask
+   before the push). Ask the
    teammates to review and approve the MC PR.
 8. **The user adds the merge label** to the MC PR (the internal guide names it).
    The pipeline then merges the PR. Never add it yourself. The work is done.
