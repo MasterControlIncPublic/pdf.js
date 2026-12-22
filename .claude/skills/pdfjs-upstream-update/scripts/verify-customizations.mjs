@@ -24,7 +24,7 @@
 //      use still exists in the viewer.
 //   6. Every smoke test exists.
 //   The page object locations and the smoke tests are MasterControl-internal.
-//   They come from <site-root>/docs/third-party-updates/pdfjs-update.json.
+//   They come from the fenced json block in <site-root>/docs/pdfjs-update.md.
 //   The check is skipped if that file is not found.
 //
 // Exit code 1 if any check fails.
@@ -194,16 +194,28 @@ if (tag) {
 
 // ---- 5 and 6: WebDriver page objects ------------------------------------
 // The locations come from the internal guide data in the MC site repository.
-const INTERNAL_JSON = "docs/third-party-updates/pdfjs-update.json";
+const INTERNAL_GUIDE = "docs/pdfjs-update.md";
+function readGuideData(guidePath) {
+  // The data is the fenced json block that has a "pageObjectsDir" key.
+  const text = read(guidePath).replace(/\r\n/g, "\n");
+  for (const m of text.matchAll(/```json\n([\s\S]*?)\n```/g)) {
+    if (m[1].includes('"pageObjectsDir"')) {
+      return JSON.parse(m[1]);
+    }
+  }
+  return undefined;
+}
 const site = argValue("--webdriver") ?? process.env.MC_MASTER_SITE;
 if (args.includes("--webdriver") || (site && !tag)) {
-  const jsonPath = site ? path.join(site, INTERNAL_JSON) : undefined;
+  const guidePath = site ? path.join(site, INTERNAL_GUIDE) : undefined;
   if (!site) {
     console.log("SKIP WebDriver checks: no site given and MC_MASTER_SITE is not set.");
-  } else if (!fs.existsSync(jsonPath)) {
-    console.log(`SKIP WebDriver checks: ${jsonPath} not found.`);
+  } else if (!fs.existsSync(guidePath)) {
+    console.log(`SKIP WebDriver checks: ${guidePath} not found.`);
+  } else if (!readGuideData(guidePath)) {
+    console.log(`SKIP WebDriver checks: no data block in ${guidePath}.`);
   } else {
-    const cfg = JSON.parse(read(jsonPath));
+    const cfg = readGuideData(guidePath);
     const pagesDir = path.join(site, cfg.pageObjectsDir);
     const viewerHtml = read(path.join(repoRoot, "web/viewer.html"));
     const webJs = fs

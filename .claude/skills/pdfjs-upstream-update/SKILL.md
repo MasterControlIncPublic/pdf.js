@@ -26,8 +26,8 @@ Read these documents before phase 1.
 
 Details that are only for MasterControl are **not** in this public repository.
 They are in the internal guide, in the MC master site repository:
-`<master site>/docs/third-party-updates/pdfjs-update.md`
-(and `pdfjs-update.json`, which the script reads). It covers the test plan page,
+`<master site>/docs/pdfjs-update.md`
+(the script reads the data block inside the same file). It covers the test plan page,
 the automated tests and the requirements, the Artifactory upload, the MC site
 branch and PR rules, and the Jira fallback. Phase 1 finds the guide. If the
 guide is not there, tell the user which steps need it (phases 7 to 10), and
@@ -89,7 +89,7 @@ ask the user for the details.
    variable `MC_MASTER_SITE`. If it is not set, ask the user for the path (it is
    different for each person), then ask if you may set `MC_MASTER_SITE` as a user
    environment variable for next time. Read
-   `<site>/docs/third-party-updates/pdfjs-update.md`. Until the guide is merged
+   `<site>/docs/pdfjs-update.md`. Until the guide is merged
    into the MC site repository, it exists only on its feature branch. If the
    file is not on disk, ask the user to check out that branch in the site.
 
