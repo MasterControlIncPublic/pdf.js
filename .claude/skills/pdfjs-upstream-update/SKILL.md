@@ -231,7 +231,8 @@ can be an installed site. It usually has local changes that are not yours.
 1. Use the target MC site from phase 1.
 2. **Baseline.** Before you install anything, collect the browser console
    messages for a sample document in the viewer, with the site's current viewer
-   (both the full viewer and the inline viewer). This is the baseline for step 4.
+   (in each place where MC shows the viewer; the internal guide lists the places).
+   This is the baseline for step 4.
 3. Ask if you may install the local build. Build with `npx gulp generic` (fast)
    or `npx gulp mc-build`. The install location in the site is in the README
    ("Building during development"). It must contain the `build` and `web`
