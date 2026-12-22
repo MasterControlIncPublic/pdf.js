@@ -107,8 +107,7 @@ ask the user for the details.
    - After the user confirms, ask if you may set `MC_SITE_PATH` as a user
      environment variable for next time. The confirmation is still needed on each
      run.
-   - Read `<site>/docs/pdfjs-update.md`. Until the guide is merged into the MC
-     site repository, it exists only on its feature branch. If the file is not on
+   - Read `<site>/docs/pdfjs-update.md`. If the file is not on
      disk, ask the user to check out that branch in the site.
 
 ## Phase 2 - Release survey (user chooses the tag)
