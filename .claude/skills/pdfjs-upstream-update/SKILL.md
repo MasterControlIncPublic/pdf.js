@@ -108,7 +108,7 @@ ask the user for the details.
      environment variable for next time. The confirmation is still needed on each
      run.
    - Read `<site>/docs/pdfjs-update.md`. If the file is not on
-     disk, ask the user to check out that branch in the site.
+     disk, ask the user to check out a branch of the site that has it.
 
 ## Phase 2 - Release survey (user chooses the tag)
 
