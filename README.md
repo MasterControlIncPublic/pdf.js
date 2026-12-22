@@ -115,7 +115,7 @@ Make sure that you have no uncommitted changes. The build puts them in the zip f
 
 **Workaround: upload the zip file manually.**
 1. Run `$ gulp mc-build`.
-2. Copy the `.zip` file from the `build` folder into the [generic-artifactory-zip-uploader](https://github.com/MasterControlInc/generic-artifactory-zip-uploader). Follow the README of that repository.
+2. Copy the `.zip` file from the `build` folder into the `generic-artifactory-zip-uploader` (see the internal guide for where to find it). Follow the README of that repository.
 
 #### Deploying a snapshot
 Preferred: `$ gulp mc-deploy-snapshot`. Until the task works, use the workaround above.

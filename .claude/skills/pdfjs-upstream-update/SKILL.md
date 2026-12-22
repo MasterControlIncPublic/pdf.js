@@ -89,7 +89,9 @@ ask the user for the details.
    variable `MC_MASTER_SITE`. If it is not set, ask the user for the path (it is
    different for each person), then ask if you may set `MC_MASTER_SITE` as a user
    environment variable for next time. Read
-   `<site>/docs/third-party-updates/pdfjs-update.md`.
+   `<site>/docs/third-party-updates/pdfjs-update.md`. Until the guide is merged
+   into the MC site repository, it exists only on its feature branch. If the
+   file is not on disk, ask the user to check out that branch in the site.
 
 ## Phase 2 - Release survey (user chooses the tag)
 
@@ -172,7 +174,9 @@ Read `webdriver-contract.md` first. The product requirements documents are optio
    If a capability is gone, report a red flag.
 5. Run `npx gulp lint`, `npx gulp unittest --headless` (add `--noFirefox` if
    Firefox fails), `npx gulp generic`, and `npx gulp mc-build`.
-6. Push fixes to the feature branch only (the PR updates). Never push to another
+6. Run the verifier script again with no options. It also checks that the public
+   MC documentation has no internal details (a CI job runs the same check). Push
+   fixes to the feature branch only (the PR updates). Never push to another
    branch.
 
 ## How the testing and release stages work
@@ -253,7 +257,9 @@ can be an installed site. It usually has local changes that are not yours.
 4. **MC feature branch (ask first for each step).** Follow "Rules for the MC site
    repository" above and section "MC site branch and PR" of the internal guide:
    the branch name, the one line to change, the commit message, and the PR
-   title and flags. Use the snapshot version in the pin. Ask before you push and
+   title and flags. If the branch already exists because the user made it for
+   this story (for example to hold the internal guide), ask the user if you
+   should use it. Do not use it without asking. Use the snapshot version in the pin. Ask before you push and
    before you open the PR. Never add the label that merges the PR.
 5. **Test plan page.** If the user agrees, create the copy of the test plan page
    as the internal guide describes. Add a row for each registry entry whose

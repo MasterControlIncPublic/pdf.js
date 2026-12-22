@@ -101,6 +101,17 @@ Test case IDs (TC-xx) come from the internal test plan for the PDF viewer.
 - Sentinel: package.json :: "dompurify"
 - Test: Run `npm ci`. It must pass.
 
+### MC-BLD-07 MC checks in CI
+- Files: `.github/workflows/mc_checks.yml`
+- Why: Run the registry sentinels and the public-content check on every push and
+  pull request. The public-content check stops MC-internal details (internal
+  addresses, page IDs, test IDs, pipeline details, local paths) from entering this
+  public repository. Internal details belong in the internal guide in the MC site
+  repository.
+- Sentinel: .github/workflows/mc_checks.yml :: verify-customizations\.mjs
+- Test: Open a PR. The job "MC checks" must pass. A merge from Mozilla fails the
+  job when a customization is lost, which is the purpose of the job.
+
 ---
 
 ## Security

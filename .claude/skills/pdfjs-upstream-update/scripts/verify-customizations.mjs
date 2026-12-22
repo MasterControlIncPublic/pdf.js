@@ -7,6 +7,9 @@
 // Default checks (always run):
 //   1. Every "Sentinel: <path> :: <regex>" line matches its file.
 //   2. Every registry entry has a sentinel, or "Status: absorbed upstream".
+//   7. The MC documentation in this PUBLIC repository has no MasterControl
+//      internal details (see PUBLIC_CONTENT_RULES). Keep internal details in the
+//      internal guide in the MC site repository.
 //
 // --coverage <tag>  (run after the merge, with the NEW upstream tag; it compares
 //   the working tree with <tag>, so it also works before you commit the merge)
@@ -47,6 +50,18 @@ const COVERAGE_IGNORE = [
   /^package-lock\.json$/,
   /^\.claude\//,
   /^\.idea\//,
+];
+
+// Patterns that must not appear in the public MC documentation.
+const PUBLIC_CONTENT_RULES = [
+  [/atlassian\.net/i, "internal wiki or issue tracker address"],
+  [/jfrog/i, "internal artifact repository host"],
+  [/\/pages\/\d{6,}|page ID\s*\d{6,}/i, "internal wiki page ID"],
+  [/trigger pipeline|pr-head/i, "internal pipeline detail"],
+  [/\b[A-Za-z]:\\mc\\|sites[\\/]\d{5}/i, "local MC path or site number"],
+  [/\b[Ss]-\d{5}\b/, "internal test ID"],
+  [/@mastercontrol\.com/i, "internal email address"],
+  [/MasterControlInc\//, "private repository link"],
 ];
 
 let failures = 0;
@@ -108,6 +123,38 @@ for (const e of entries) {
   if (!e.absorbed && e.sentinels.length === 0) {
     fail(`[${e.id}] has no sentinel and is not marked "absorbed upstream"`);
   }
+}
+
+// ---- 7: no internal details in the public MC documentation -------------
+{
+  const publicFiles = [
+    path.join(repoRoot, "README.md"),
+    registryPath,
+  ];
+  const walkDocs = dir => {
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, d.name);
+      if (d.isDirectory()) {
+        walkDocs(full);
+      } else if (full !== fileURLToPath(import.meta.url)) {
+        publicFiles.push(full);
+      }
+    }
+  };
+  walkDocs(skillDir);
+  for (const file of publicFiles) {
+    const lines = read(file).split("\n");
+    lines.forEach((line, i) => {
+      for (const [re, why] of PUBLIC_CONTENT_RULES) {
+        if (re.test(line)) {
+          fail(
+            `[public-content] ${path.relative(repoRoot, file)}:${i + 1} ${why}`
+          );
+        }
+      }
+    });
+  }
+  console.log(`Public content checked in ${publicFiles.length} file(s).`);
 }
 
 // ---- 3 and 4: coverage --------------------------------------------------
