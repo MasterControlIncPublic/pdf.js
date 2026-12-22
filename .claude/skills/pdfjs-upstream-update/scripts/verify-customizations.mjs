@@ -19,7 +19,7 @@
 //      If not, Mozilla probably absorbed the change. Mark it
 //      "Status: absorbed upstream".
 //
-// --webdriver <site-root>  (or set MC_MASTER_SITE)
+// --webdriver <site-root>  (or set MC_SITE)
 //   5. Every viewer element id and attribute that the WebDriver page objects
 //      use still exists in the viewer.
 //   6. Every smoke test exists.
@@ -205,11 +205,11 @@ function readGuideData(guidePath) {
   }
   return undefined;
 }
-const site = argValue("--webdriver") ?? process.env.MC_MASTER_SITE;
+const site = argValue("--webdriver") ?? process.env.MC_SITE;
 if (args.includes("--webdriver") || (site && !tag)) {
   const guidePath = site ? path.join(site, INTERNAL_GUIDE) : undefined;
   if (!site) {
-    console.log("SKIP WebDriver checks: no site given and MC_MASTER_SITE is not set.");
+    console.log("SKIP WebDriver checks: no site given and MC_SITE is not set.");
   } else if (!fs.existsSync(guidePath)) {
     console.log(`SKIP WebDriver checks: ${guidePath} not found.`);
   } else if (!readGuideData(guidePath)) {
@@ -223,7 +223,10 @@ if (args.includes("--webdriver") || (site && !tag)) {
       .filter(f => f.endsWith(".js"))
       .map(f => read(path.join(repoRoot, "web", f)))
       .join("\n");
+    const ftlPath = path.join(repoRoot, "l10n/en-US/viewer.ftl");
+    const viewerText = webJs + (fs.existsSync(ftlPath) ? read(ftlPath) : "");
     let ids = 0;
+    let values = 0;
     for (const file of cfg.pageObjects) {
       const full = path.join(pagesDir, file);
       if (!fs.existsSync(full)) {
@@ -251,8 +254,32 @@ if (args.includes("--webdriver") || (site && !tag)) {
           fail(`[webdriver] ${file} reads attribute "${m[1]}" that web/*.js never sets`);
         }
       }
+      // Values that the page object compares with an attribute value (best
+      // effort): tokens in `include?('x')` and `== 'x'` on lines that mention
+      // l10n or status. The value must still exist in the viewer source.
+      const valueRe = /(?:include\?\(|==\s*)['"]([\w-]+)['"]/g;
+      src.split("\n").forEach((line, i) => {
+        if (!/l10n|status/i.test(line)) {
+          return;
+        }
+        for (const m of line.matchAll(valueRe)) {
+          values++;
+          if (!viewerText.includes(m[1])) {
+            fail(
+              `[webdriver] ${file}:${i + 1} compares an attribute with "${m[1]}" ` +
+                "but the viewer source (web/*.js, l10n/en-US/viewer.ftl) has no such value"
+            );
+          }
+        }
+      });
     }
-    console.log(`WebDriver: ${ids} viewer id(s) checked against web/viewer.html.`);
+    console.log(
+      `WebDriver (static): ${ids} viewer id(s) checked against web/viewer.html, ` +
+        `${values} attribute value(s) checked against the viewer source.`
+    );
+    console.log(
+      "These checks are early warnings. They do not prove that the tests pass."
+    );
     const testsRoot = path.join(site, cfg.testsRoot);
     const allTests = [];
     const walk = dir => {

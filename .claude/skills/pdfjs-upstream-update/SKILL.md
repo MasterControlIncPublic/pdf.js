@@ -25,8 +25,8 @@ Read these documents before phase 1.
 ## Internal guide (MasterControl only)
 
 Details that are only for MasterControl are **not** in this public repository.
-They are in the internal guide, in the MC master site repository:
-`<master site>/docs/pdfjs-update.md`
+They are in the internal guide, in the MC site repository:
+`<MC site>/docs/pdfjs-update.md`
 (the script reads the data block inside the same file). It covers the test plan page,
 the automated tests and the requirements, the Artifactory upload, the MC site
 branch and PR rules, and the Jira fallback. Phase 1 finds the guide. If the
@@ -85,9 +85,12 @@ ask the user for the details.
      (mark the entry `Status: absorbed upstream`); or the customization was lost
      (tell the user before you continue, because it needs its own fix).
 
-7. **Find the master MC site and the internal guide.** Check the user environment
-   variable `MC_MASTER_SITE`. If it is not set, ask the user for the path (it is
-   different for each person), then ask if you may set `MC_MASTER_SITE` as a user
+7. **Find the target MC site and the internal guide.** The target site is the MC
+   site checkout for the branch that this update goes to: `master`, or a release
+   branch if the update is for a released version. Ask the user which branch it
+   is (the default is `master`). Check the user environment
+   variable `MC_SITE`. If it is not set, ask the user for the path (it is
+   different for each person), then ask if you may set `MC_SITE` as a user
    environment variable for next time. Read
    `<site>/docs/pdfjs-update.md`. Until the guide is merged
    into the MC site repository, it exists only on its feature branch. If the
@@ -118,7 +121,7 @@ ask the user for the details.
 Read `webdriver-contract.md` first. The product requirements documents are optional.
 
 1. Find the tests that use the viewer (search method in `webdriver-contract.md`
-   and the internal guide). The master MC site from phase 1 is needed.
+   and the internal guide). The target MC site from phase 1 is needed.
 2. List the viewer actions that these tests perform.
 3. If the user can give the current requirements documents, extract the text and add the
    requirements about the viewer. If not, say that the requirements check is skipped and
@@ -168,10 +171,11 @@ Read `webdriver-contract.md` first. The product requirements documents are optio
    it is stale. Also read the README for claims that the registry does not have.
 3. Check the cross-file dependencies in `MC-CUSTOMIZATIONS.md`
    (IDs in `viewer.html` against `viewer.js`).
-4. Run the WebDriver contract checks (`webdriver-contract.md`, "Checks to run
-   after the merge"). If a locator changed and the capability still exists, tell
-   the user which page object line to update (do not edit it without asking).
-   If a capability is gone, report a red flag.
+4. Run the early static WebDriver checks (`webdriver-contract.md`, "Early static
+   checks"). They are warnings only, and they do not prove that the tests pass.
+   If a locator changed and the capability still exists, tell the user which
+   page object line to update (do not edit it without asking). If a capability
+   is gone, report a red flag. The checks inside MC happen in phase 7.
 5. Run `npx gulp lint`, `npx gulp unittest --headless` (add `--noFirefox` if
    Firefox fails), `npx gulp generic`, and `npx gulp mc-build`.
 6. Run the verifier script again with no options. It also checks that the public
@@ -210,7 +214,7 @@ can be an installed site. It usually has local changes that are not yours.
 
 ## Phase 7 - Local testing (developer, in the user's site)
 
-1. Use the master MC site from phase 1.
+1. Use the target MC site from phase 1.
 2. **Baseline.** Before you install anything, collect the browser console
    messages for a sample document in the viewer, with the site's current viewer
    (both the full viewer and the inline viewer). This is the baseline for step 4.
@@ -238,12 +242,18 @@ can be an installed site. It usually has local changes that are not yours.
    - Do not accept dialogs in a blanket way. Handle each dialog on purpose.
    - Report what Claude did and what it saw. Humans must still check the look
      and feel, printing, form fields in Chromium, and the embedded find scroll.
-6. **Test plan.** The developer goes through the whole test plan once before any
+6. **Locator check inside MC (required).** Follow `webdriver-contract.md`,
+   "Checks inside MC", item 2: Claude evaluates each viewer locator of the page
+   objects in the live viewer and reports each one in plain words, with the page
+   object line number. The user can override and skip this check. Then record
+   "skipped by the user" and the reason in the test results.
+7. **Test plan.** The developer goes through the whole test plan once before any
    other person does. Ask the user if you should create the copy (phase 8, step 5).
-7. **Automated browser tests (smoke subset).** List the tests (the internal guide
-   has the subset, plus tests that touch changed features). Offer: (a) run the
+8. **Automated browser tests (smoke subset and locator tests).** List the tests (the internal guide
+   has the subset, plus tests that use the find helpers and the first-text-span
+   locator, plus tests that touch changed features). Offer: (a) run the
    smoke subset locally; or (b) show the commands, and the user runs them.
-8. Fix problems with new commits on the feature branch. Record the results.
+9. Fix problems with new commits on the feature branch. Record the results.
 
 ## Phase 8 - Snapshot build and team testing
 
@@ -264,12 +274,12 @@ can be an installed site. It usually has local changes that are not yours.
 5. **Test plan page.** If the user agrees, create the copy of the test plan page
    as the internal guide describes. Add a row for each registry entry whose
    `Test:` line has no test plan case and no automated test. Do not change the
-   master page without the user's request.
+   template page without the user's request.
 6. **Who tests.** Everyone uses the MC feature branch that pins the snapshot: the
    developer, the pipeline runs and the teammates. Suggest to the user that a
    teammate who did not write the change is the **independent verifier**. The
    verifier fills out the test plan. The developer finishes the plan first
-   (phase 7, step 6). Do not assign people; the user does.
+   (phase 7, step 7). Do not assign people; the user does.
 7. **Fixes during testing.** A fix is a new commit on the pdf.js feature branch.
    It needs a new snapshot (new version number): build, upload, change the pin,
    and ask the testers to repeat the affected cases.
@@ -286,7 +296,7 @@ approval and merges. No commit may follow the merge unless something went wrong.
    subset). The internal guide is in the MC site repository: tell the user which
    changes it needs.
 3. Add new items to `gotchas.md` (only items that will recur).
-4. Update the test plan master page if the user agrees.
+4. Update the test plan template page if the user agrees.
 5. Update the README section "Maintaining our fork" if the process changed.
 6. Ask the user: "Is there anything else we learned?" Add it.
 7. Commit and push the feature branch. Tell the reviewers.

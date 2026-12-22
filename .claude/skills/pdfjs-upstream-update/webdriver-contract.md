@@ -31,20 +31,49 @@ The only hand-kept data is the smoke subset (one list, checked by the script).
   **red flag**. Stop the work and tell the user. Do not change the test to make
   it pass.
 
-## Checks to run after the merge
+## Early static checks (phase 6)
 
-1. Run: `node .claude/skills/pdfjs-upstream-update/scripts/verify-customizations.mjs --webdriver <site-root>`
-   (the script uses `MC_MASTER_SITE` if you omit the path). It reads the page
-   object locations from the internal guide data. It checks that each viewer id
-   and each `data-*` attribute that the page objects use still exists in
-   `web/viewer.html` and `web/*.js`. It also checks that the smoke tests exist.
-   It skips the check if the internal guide data is not in the site.
-2. Check by hand what the script cannot read:
-   - CSS paths in the page objects (for example `div.textLayer > span`).
-   - The shape of `data-l10n-args` (the find count reads `"total"`).
-   Search the page objects for `css(` and `xpath(`, and compare with the viewer.
-3. For each failure, decide: **locator changed, capability present** (tell the
-   user which page object line to update), or **capability gone** (red flag).
+Run: `node .claude/skills/pdfjs-upstream-update/scripts/verify-customizations.mjs --webdriver <site-root>`
+(the script uses `MC_SITE` if you omit the path). It reads the page object
+locations from the internal guide data. It checks that:
+- each viewer id that the page objects use still exists in `web/viewer.html`;
+- each `data-*` attribute that they read still exists in `web/*.js`;
+- each attribute value that they compare with (for example the find states)
+  still exists in the viewer source;
+- the smoke tests exist.
+
+It skips the check if the internal guide data is not in the site.
+**These are early warnings only.** They read files as text. They cannot see the
+page that the viewer builds at run time, and they do not prove that a test
+passes. A pass here does not replace the checks inside MC below.
+
+## Checks inside MC (phase 7, required)
+
+The viewer must run inside MC for these checks. A viewer on the pdf.js dev
+server is not valid, because MC's CSS, page and settings change what is visible.
+Claude does these checks. The user does not compare locators by hand.
+
+1. **Run the automated browser tests that use the locators.** Choose the tests
+   that search for text (the find helpers) and the tests that read the first text
+   span, in addition to the smoke subset. The internal guide names them. If a
+   selector or an attribute value changed, these tests fail. Their result is the
+   check that counts.
+2. **Check each locator in the live viewer (Claude-driven).** Open a document in
+   the viewer in MC. For each `css(` and `xpath(` locator of the viewer page
+   objects, and for the find attributes and values, evaluate the locator inside
+   the viewer frame. Run one search through the UI and read the find result
+   attributes. Report each locator in plain words: found, or missing, with the
+   page object file and line number.
+3. **The user can override.** The user can decide to skip a check, for example
+   when no test user is available. Then record "skipped by the user" and the
+   reason in the test results and in the PR. Do not skip without the user's
+   decision.
+
+## What to do with a failure
+
+For each failure, decide: **locator changed, capability present** (tell the user
+which page object line to update, and do not edit it without asking), or
+**capability gone** (red flag).
 
 ## Find the tests that use the viewer
 
@@ -53,7 +82,9 @@ page that embeds the viewer (the words are in the internal guide). Group the
 matches by folder when you show them to the user.
 
 Choose the tests to run from the changes in this merge. For example, if
-`pdf_find_controller.js` changed, choose the tests that search for text.
+`pdf_find_controller.js` changed, choose the tests that search for text. Always
+include the tests that use the find helpers and the first-text-span locator,
+because the script cannot check those locators.
 
 ## Requirements documents (optional)
 
