@@ -90,9 +90,6 @@ const COMMON_WEB_FILES = [
   "web/debugger.{css,mjs}",
 ];
 
-// MC: the Artifactory context URL comes from the environment variable
-// `mc_artifactory_url` (for example https://<host>/artifactory), like the other
-// MC repositories. It is not stored in this repository.
 const ARTIFACTORY_RELEASE_REPO = "libs-release-local";
 const ARTIFACTORY_SNAPSHOT_REPO = "libs-snapshot-local";
 
