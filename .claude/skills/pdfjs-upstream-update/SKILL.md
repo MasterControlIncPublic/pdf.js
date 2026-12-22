@@ -108,7 +108,7 @@ ask the user for the details.
      environment variable for next time. The confirmation is still needed on each
      run.
    - Read `<site>/docs/pdfjs-update.md`. If the file is not on
-     disk, ask the user to check out a branch of the site that has it.
+     disk, ask the user for help.
 
 ## Phase 2 - Release survey (user chooses the tag)
 
@@ -282,8 +282,7 @@ can be an installed site. It usually has local changes that are not yours.
 4. **MC feature branch (ask first for each step).** Follow "Rules for the MC site
    repository" above and section "MC site branch and PR" of the internal guide:
    the branch name, the files and lines to change (the pin and the license
-   inventory), the commit message, and the PR title and flags. If the branch already exists because the user made it for
-   this story (for example to hold the internal guide), ask the user if you
+   inventory), the commit message, and the PR title and flags. If the branch already exists ask the user if you
    should use it. Do not use it without asking. Use the snapshot version in the pin. Ask before you push and
    before you open the PR. Never add the label that merges the PR.
 5. **Test plan page.** If the user agrees, create the copy of the test plan page
