@@ -19,7 +19,7 @@
 //      If not, Mozilla probably absorbed the change. Mark it
 //      "Status: absorbed upstream".
 //
-// --webdriver <site-root>  (or set MC_SITE)
+// --webdriver <site-root>  (or set MC_SITE_PATH)
 //   5. Every viewer element id and attribute that the WebDriver page objects
 //      use still exists in the viewer.
 //   6. Every smoke test exists.
@@ -205,11 +205,11 @@ function readGuideData(guidePath) {
   }
   return undefined;
 }
-const site = argValue("--webdriver") ?? process.env.MC_SITE;
+const site = argValue("--webdriver") ?? process.env.MC_SITE_PATH;
 if (args.includes("--webdriver") || (site && !tag)) {
   const guidePath = site ? path.join(site, INTERNAL_GUIDE) : undefined;
   if (!site) {
-    console.log("SKIP WebDriver checks: no site given and MC_SITE is not set.");
+    console.log("SKIP WebDriver checks: no site given and MC_SITE_PATH is not set.");
   } else if (!fs.existsSync(guidePath)) {
     console.log(`SKIP WebDriver checks: ${guidePath} not found.`);
   } else if (!readGuideData(guidePath)) {

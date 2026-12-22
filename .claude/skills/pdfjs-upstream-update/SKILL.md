@@ -89,8 +89,8 @@ ask the user for the details.
    site checkout for the branch that this update goes to: `master`, or a release
    branch if the update is for a released version. Ask the user which branch it
    is (the default is `master`). Check the user environment
-   variable `MC_SITE`. If it is not set, ask the user for the path (it is
-   different for each person), then ask if you may set `MC_SITE` as a user
+   variable `MC_SITE_PATH`. If it is not set, ask the user for the path (it is
+   different for each person), then ask if you may set `MC_SITE_PATH` as a user
    environment variable for next time. Read
    `<site>/docs/pdfjs-update.md`. Until the guide is merged
    into the MC site repository, it exists only on its feature branch. If the

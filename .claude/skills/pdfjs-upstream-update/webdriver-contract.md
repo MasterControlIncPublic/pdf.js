@@ -34,7 +34,7 @@ The only hand-kept data is the smoke subset (one list, checked by the script).
 ## Early static checks (phase 6)
 
 Run: `node .claude/skills/pdfjs-upstream-update/scripts/verify-customizations.mjs --webdriver <site-root>`
-(the script uses `MC_SITE` if you omit the path). It reads the page object
+(the script uses `MC_SITE_PATH` if you omit the path). It reads the page object
 locations from the internal guide data. It checks that:
 - each viewer id that the page objects use still exists in `web/viewer.html`;
 - each `data-*` attribute that they read still exists in `web/*.js`;
