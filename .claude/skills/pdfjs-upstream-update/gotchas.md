@@ -37,11 +37,10 @@ Simplified Technical English (short sentences, active voice). The retro phase of
   workflow files. Check each new upload step for `fail_ci_if_error`.
 - **Lint after every merge.** Mozilla changes the lint rules often. Run
   `npx gulp lint` before you push.
-- **Snapshot and release deploy tasks are broken** (QX-18361). The preferred
-  tasks are `gulp mc-deploy-snapshot` and `mc-deploy-release`. Until we fix them,
-  build with `gulp mc-build` and upload the zip with
-  [generic-artifactory-zip-uploader](https://github.com/MasterControlInc/generic-artifactory-zip-uploader).
-  When the tasks work again, update the README, `SKILL.md` and this item.
+- **Snapshot and release deploy tasks are broken.** The preferred tasks are
+  `gulp mc-deploy-snapshot` and `mc-deploy-release`. Until we fix them, build
+  with `gulp mc-build` and upload the zip by hand (see the internal guide). When
+  the tasks work again, update the README, the internal guide and this item.
 - **Test-PDF downloads.** `npx gulp unittest` and the reference tests download
   PDFs. A bad network leaves empty files. Delete the empty file and its `.error`
   marker, and run again.
@@ -62,6 +61,6 @@ Simplified Technical English (short sentences, active voice). The retro phase of
 
 - **Do the retro before the PR is final.** No commits may follow it. If you learn
   something after release, make a small follow-up PR.
-- **`tests.txt` swap.** The PR for the WebDriver run puts test IDs in
-  `pipeline/TestSets/tests.txt` (or `SuperTests.txt`). The team removes them
-  after the run. Tell the user to revert the change. Never report it as a defect.
+- **Temporary test lists.** A PR that runs more automated tests can add test IDs
+  to a pipeline list. The team removes them after the run. Tell the user to
+  revert the change, and never report it as a defect (see the internal guide).

@@ -8,17 +8,17 @@ Mozilla's `master` is the baseline. `mc-master` is Mozilla plus these items.
 - Add an entry when you add an MC customization. Do this in the same PR.
 - Each entry has an ID, the files it touches, the reason, a sentinel, and a test.
 - A **Sentinel** line has this format: `Sentinel: <path> :: <JavaScript regex>`.
-  The script `scripts/verify-customizations.mjs` checks that the file
-  contains text that matches the regex. It reads every `Sentinel:` line in
-  this file and in `webdriver-contract.md`.
+  The script `.claude/skills/pdfjs-upstream-update/scripts/verify-customizations.mjs`
+  checks that the file contains text that matches the regex. It reads every
+  `Sentinel:` line in this file.
 - A sentinel proves only that the code is present. It does not prove that the
-  code works. Use the **Test** line (test plan case or WebDriver test) for that.
+  code works. Use the **Test** line (an internal test plan case or an automated
+  test) for that.
 - If Mozilla makes an entry unnecessary, do not delete it. Set
   `Status: absorbed upstream` and keep a behavior test.
-- Use the same IDs in the test plan (see `SKILL.md`).
+- Use the same IDs in the test plan.
 
-Test case IDs (TC-xx) come from the Confluence page
-"Test Plan: PDF Viewer Component" (page ID 969671714).
+Test case IDs (TC-xx) come from the internal test plan for the PDF viewer.
 
 ---
 
@@ -30,6 +30,7 @@ Test case IDs (TC-xx) come from the Confluence page
 - Detail: Tasks `mc-build`, `mc-deploy-snapshot`, `mc-deploy-release`.
   `isReleaseBranch()` treats only `mc-master` as a release branch. Other
   branches get a `-SNAPSHOT` suffix. Upload reads the environment variables
+  `mc_artifactory_url` (the context URL, not stored in the repo),
   `mc_artifactory_user` and `mc_artifactory_api_key`. The MC dependency
   `gulp-artifactory-upload` sits among Mozilla's `package.json` lines. Mozilla
   changes those lines often, so keep the MC line when you resolve conflicts.
@@ -126,13 +127,12 @@ Test case IDs (TC-xx) come from the Confluence page
   `getNormalizeWithNFKC()`. The hardcoded string is only for Firefox. Other
   browsers build the string at runtime, so NFKC applies to all browsers. MC has
   no diff in this file now.
-- Why it matters: PDFTron makes Kangxi radicals (for example U+2F3F) and not
+- Why it matters: some PDF generators make Kangxi radicals (for example U+2F3F) and not
   standard CJK characters (for example U+624B). Search fails without NFKC.
 - Gotcha: If Mozilla again limits NFKC to Firefox, the MC change must come back.
 - Sentinel: web/pdf_find_utils.js :: "NFKC"
 - Test: TC-14. The test file `kangxi-search-test.pdf` is attached to the
-  Confluence page "Test Plan: PDF Viewer Component". Do not commit the PDF to
-  this repo. The HTML source is in `test-data/kangxi-search-test.html`. To
+  internal test plan page. Do not commit the PDF to this repo. The HTML source is in `test-data/kangxi-search-test.html`. To
   rebuild the PDF, print that HTML to PDF with Chrome, then check with
   `pdftotext` that the text has Kangxi code points and no standard CJK
   characters. A standard character in the file makes the test pass without NFKC.
@@ -142,7 +142,7 @@ Test case IDs (TC-xx) come from the Confluence page
 - Why: The native `element.scrollIntoView()` also scrolls the outer page of the
   embedded (iframe) viewer. That moved the MC toolbar up about 19 px. MC uses
   pdf.js's own `scrollIntoView()` helper and the offset
-  `MATCH_SCROLL_OFFSET_TOP = -50`. (QX-33029)
+  `MATCH_SCROLL_OFFSET_TOP = -50`.
 - Sentinel: web/pdf_find_controller.js :: MATCH_SCROLL_OFFSET_TOP
 - Sentinel: web/pdf_find_controller.js :: scrollIntoView\(element, \{ top: MATCH_SCROLL_OFFSET_TOP \}\)
 - Test: TC-15.
@@ -165,21 +165,21 @@ Test case IDs (TC-xx) come from the Confluence page
 - Sentinel: web/app_options.js :: MC: downloads/saves disabled
 - Sentinel: web/viewer.html :: id="downloadButton" class="toolbarButton hidden"
 - Sentinel: web/viewer.html :: id="secondaryDownload" class="toolbarButton labeled hidden"
-- Test: TC-01, TC-02. WebDriver: `S-13228`.
+- Test: TC-01, TC-02, and the automated download test.
 
 ### MC-RST-02 Printing is allowed only with `?canPrint=true`
 - Files: `web/mc_options.js` (new), `web/viewer.js` (`setMCOptions`),
   `web/app.js` (`supportsPrinting`), `web/pdf_print_service.js`
   (`window.print` guard), `web/app_options.js` (`supportsPrinting: false`)
-- Why: MC page `view_pdf.cfm` sets the URL parameter from the document
-  publishing settings. The viewer stays unable to print without it.
+- Why: the MC page that embeds the viewer sets the URL parameter from the
+  document publishing settings. The viewer cannot print without it.
 - Sentinel: web/mc_options.js :: canPrint
 - Sentinel: web/viewer.js :: function setMCOptions
 - Sentinel: web/app.js :: MCOptions\.get\("canPrint"\)
 - Sentinel: web/pdf_print_service.js :: MCOptions\.get\("canPrint"\)
 - Sentinel: web/viewer.html :: id="printButton" class="toolbarButton hidden"
 - Sentinel: web/viewer.html :: id="secondaryPrint" class="toolbarButton labeled hidden"
-- Test: TC-05. WebDriver: `S-03098` and the `can_print?` helper.
+- Test: TC-05, and the automated print test.
 - Note: `secondaryPrint` is used by the WebDriver page object (see
   `webdriver-contract.md`).
 
@@ -234,7 +234,7 @@ Test case IDs (TC-xx) come from the Confluence page
 
 ### MC-CFG-01 Print resolution 300
 - Files: `web/app_options.js`, `web/pdf_print_service.js`
-- Why: Higher print quality (QX-3770). Upstream default is 150.
+- Why: Higher print quality. Upstream default is 150.
 - Sentinel: web/app_options.js :: value: 300
 - Sentinel: web/pdf_print_service.js :: printResolution \|\| 300
 - Test: TC-04.

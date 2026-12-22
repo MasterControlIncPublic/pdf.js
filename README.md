@@ -11,7 +11,7 @@ There are two ways to do this update. **Use one of them for the complete update.
 
       /pdfjs-upstream-update QX-12345
 
-  Use the Jira key of your story. The skill guides the complete update: it chooses a release with you, merges it, checks the customizations, helps you test, and helps you release. It stops and asks before it does anything that other people can see (for example a push of `master`, a Confluence page, or an upload). The skill is in [`.claude/skills/pdfjs-upstream-update/`](.claude/skills/pdfjs-upstream-update/SKILL.md).
+  Use the Jira key of your story. The skill guides the complete update: it chooses a release with you, merges it, checks the customizations, helps you test, and helps you release. It stops and asks before it does anything that other people can see (for example a push of `master`, a wiki page, or an upload). The skill is in [`.claude/skills/pdfjs-upstream-update/`](.claude/skills/pdfjs-upstream-update/SKILL.md).
 - **Option B: the manual steps.** Do the steps in "Manual update, step 1" and "Manual update, step 2" below, then "Testing the viewer after a merge" and "Deploying an artifact to Artifactory". The skill does the same steps.
 
 ### Manual update, step 1: synchronize `master` with upstream
@@ -79,7 +79,7 @@ To check that all customizations remain in place, run this command from the repo
 
 2. Run `gulp mc-build`. Install the result in an MC site (see "Building during development").
    **Test the viewer inside MasterControl.** Do not test it alone on the dev server. The viewer needs the MC site CSS and the MC page that embeds it.
-3. Copy the Confluence page [Test Plan: PDF Viewer Component](https://mastercontrol.atlassian.net/wiki/spaces/PDFBombs/pages/969671714/Test+Plan+PDF+Viewer+Component) to a new page for your story. Do each test case on the new page, and record the result. The page also lists the WebDriver tests to run.
+3. Copy the internal test plan page for the PDF viewer to a new page for your story. Do each test case on the new page, and record the result. The internal guide (see the skill) says where the test plan is and which automated tests to run.
 
 ### Building during development
 To build for use in MasterControl during development, run one of these commands:
@@ -109,7 +109,7 @@ gulp unittest --headless     # Headless mode (faster)
 
 
 ### Deploying an artifact to Artifactory
-Make sure that you have no uncommitted changes. The build puts them in the zip file. Set these environment variables with your Artifactory credentials: `mc_artifactory_user` and `mc_artifactory_api_key` (the names that `gulpfile.mjs` reads). The password can be your Artifactory API key. The deploy tasks call `mc-build` first.
+Make sure that you have no uncommitted changes. The build puts them in the zip file. Set these environment variables (the names that `gulpfile.mjs` reads): `mc_artifactory_url` (the Artifactory context URL, `https://<host>/artifactory`, the same value as for the other MC repositories), `mc_artifactory_user` and `mc_artifactory_api_key`. The password can be your Artifactory API key. The deploy tasks call `mc-build` first.
 
 > **Known issue (QX-18361):** The deploy tasks `mc-deploy-snapshot` and `mc-deploy-release` are the preferred method, but they do not work now. Use the workaround below until we fix them. When the tasks work again, remove the workaround.
 
@@ -131,7 +131,7 @@ Tag the commit that you deployed. Run this task on `mc-master` after `mc-build` 
 
 The task refuses to run if you are not on `mc-master`, if the working tree has uncommitted changes, if HEAD is not the commit that `mc-build` built, or if the tag already exists. Add `--push` to push the tag to `origin`. Without `--push`, the task prints the push command. `mc-build` also prints a reminder when the tag does not exist.
 
-Our tag pattern is `v<version>-mc`, for example `v6.3.415-mc`. The version is the version of the `mcPDFjs` artifact, so you can find the tag from the version in `gradle/dependencies.gradle` without a lookup. The `-mc` suffix shows that the build is from `mc-master` and not from Mozilla. The commit count that makes the version number is different on `mc-master`, so the MC version number is usually behind the Mozilla PDF.js number.
+Our tag pattern is `v<version>-mc`, for example `v6.3.415-mc`. The version is the version of the `mcPDFjs` artifact, so you can find the tag from the pinned version in the MC site repository without a lookup. The `-mc` suffix shows that the build is from `mc-master` and not from Mozilla. The commit count that makes the version number is different on `mc-master`, so the MC version number is usually behind the Mozilla PDF.js number.
 
 The Mozilla release that the build is based on is not in the tag name. It is in these places:
 - The tag message. Show it with `git tag -n9 v6.3.415-mc`.

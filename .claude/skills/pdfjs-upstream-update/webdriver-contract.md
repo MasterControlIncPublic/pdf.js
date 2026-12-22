@@ -1,7 +1,10 @@
-# WebDriver contract and FRS requirements
+# Checking the automated browser tests against a new viewer
 
-MasterControl WebDriver tests use the pdf.js viewer in about 90 test files.
-This file explains how to check that an upstream merge does not break them.
+MasterControl runs automated browser tests (WebDriver) that use the pdf.js
+viewer. This file explains how to check that an upstream merge does not break
+them. The locations of the page objects, the tests and the smoke subset are in
+the internal guide (see "Internal guide" in `SKILL.md`). They are not in this
+public repository.
 
 ## Design rule: derive, do not copy
 
@@ -11,15 +14,15 @@ live files instead:
 - The viewer ids and attributes that the tests need are **read from the
   WebDriver page objects** by `scripts/verify-customizations.mjs --webdriver`.
 - The tests that use the viewer are **found by a search** of the test folders.
-- The FRS documents are **optional input** for the red-flag check. Phase 3 of
-  `SKILL.md` works without them.
+- Requirements documents are **optional input** for the red-flag check. The
+  capability check in `SKILL.md` works without them.
 
-The only hand-kept data here is the smoke subset (one line, checked by the script).
+The only hand-kept data is the smoke subset (one list, checked by the script).
 
 ## Which side is the source of truth
 
-- The **FRS and URS tests are the source of truth.** They prove what MC users
-  can do.
+- The **formal requirement and validation tests are the source of truth.** They
+  prove what MC users can do.
 - The **WebDriver page objects are not the source of truth.** If Mozilla moves,
   renames or re-lays out a control and the capability still exists, update the
   page object. This is a normal fix.
@@ -28,25 +31,14 @@ The only hand-kept data here is the smoke subset (one line, checked by the scrip
   **red flag**. Stop the work and tell the user. Do not change the test to make
   it pass.
 
-## Page objects (in the master MC site)
-
-Path from the site root:
-`services/Presentation/tests/gems/mastercontrol/lib/mastercontrol/pages/`
-
-- `pdf_viewer.rb` - class `PDF_Viewer`. Works in the frame `pdf_viewer_frame`.
-  The locators with a `frame` argument belong to pdf.js. The others belong to
-  the MC page and are not checked.
-- `inline_pdf_viewer.rb` - class `Inline_pdf_viewer`. All locators belong to pdf.js.
-
-The iframe name `pdf_viewer_frame` is set by the MC site page
-`services/Presentation/Main/MASTERControl/Vault/view_pdf.cfm`, not by pdf.js.
-
 ## Checks to run after the merge
 
 1. Run: `node .claude/skills/pdfjs-upstream-update/scripts/verify-customizations.mjs --webdriver <site-root>`
-   (the script uses `MC_MASTER_SITE` if you omit the path). It checks that each
-   viewer id and each `data-*` attribute in the page objects still exists in
+   (the script uses `MC_MASTER_SITE` if you omit the path). It reads the page
+   object locations from the internal guide data. It checks that each viewer id
+   and each `data-*` attribute that the page objects use still exists in
    `web/viewer.html` and `web/*.js`. It also checks that the smoke tests exist.
+   It skips the check if the internal guide data is not in the site.
 2. Check by hand what the script cannot read:
    - CSS paths in the page objects (for example `div.textLayer > span`).
    - The shape of `data-l10n-args` (the find count reads `"total"`).
@@ -56,43 +48,24 @@ The iframe name `pdf_viewer_frame` is set by the MC site page
 
 ## Find the tests that use the viewer
 
-Search the test folders in the site for these words:
-`pdf_viewer`, `PDF_Viewer`, `Inline_pdf_viewer`, `inline_pdf_viewer`, `view_pdf`.
-Test files are in
-`services/Presentation/tests/gems/mastercontrol-test-suite/lib/mastercontrol-test-suite/tests/`.
-About 90 files matched at the last audit. Group them by folder
-(`validation/frs`, `validation/urs`, `e2e/...`) when you show them to the user.
+Search the test folders in the site for the page object class names and for the
+page that embeds the viewer (the words are in the internal guide). Group the
+matches by folder when you show them to the user.
 
 Choose the tests to run from the changes in this merge. For example, if
-`pdf_find_controller.js` changed, choose the tests that call `pdf_contains?`,
-`search_for_text` or `can_find_text?`.
+`pdf_find_controller.js` changed, choose the tests that search for text.
 
-## Smoke subset
+## Requirements documents (optional)
 
-Smoke: 22268, S-03096, S-03098, S-03099, S-03100, S-03104, s-07107, S-17551
+The product requirement documents are re-issued every release. The skill does
+not need them. Use them only when the user can supply them.
 
-This list comes from the "Automation" section of the Confluence test plan. It
-can take a long time to run. The user may shorten it. Keep the `Smoke:` line in
-this exact format. The script reads it.
-
-## FRS documents (optional)
-
-The FRS documents (PDF Publishing, Documents, Copies) are re-issued every
-release. The skill does not need them. Use them only when the user can supply
-them.
-
-- **With the FRS PDFs:** extract the text (`pdftotext -layout`). Search for
-  "PDF Viewer", "viewer", "find", "search", "print", "download", "presentation".
-  Each requirement row shows the requirement text and its test ID. Compare each
+- **With the documents:** extract the text (`pdftotext -layout`). Search for
+  "viewer", "find", "search", "print", "download", "presentation". Each
+  requirement row shows its text and the test that proves it. Compare each
   requirement with the viewer capability in the release notes and the merged
   `web/viewer.html`.
-- **Without the FRS PDFs:** do the same check with the test files. Read the
+- **Without the documents:** do the same check with the test files. Read the
   tests that you found above. List the viewer actions they perform (open, page
   navigation, zoom, find, print, details tabs). Confirm that the merged viewer
-  still has each action. Tell the user that the FRS check was skipped.
-
-FRS rows that name viewer tests (at FRS v2027.1; check the current FRS): PDF
-Publishing 4.1.1 and 4.2.x (`S-03094`, `S-14506`, `S-13092`, `S-13295`,
-`S-13294`, `S-16162`, `S-13870`, `S-13228`) and Documents 7.7 (`S-17753`). These
-tests are good additions to the smoke subset, because they cover FRS 4.2 and the
-find function, which the smoke subset does not cover.
+  still has each action. Tell the user that the requirements check was skipped.

@@ -15,12 +15,23 @@ Write all new documentation in ASD-STE100 Simplified Technical English.
 
 | File | Use |
 | --- | --- |
-| `customizations.md` | The registry of MC changes. Each entry has a sentinel and a test. |
-| `webdriver-contract.md` | How to check the WebDriver tests and the red-flag rules. Smoke subset. |
+| `MC-CUSTOMIZATIONS.md` (repo root) | The registry of MC changes. Each entry has a sentinel and a test. |
+| `webdriver-contract.md` | How to check the automated browser tests and the red-flag rules. |
 | `gotchas.md` | Past problems and how to avoid them. |
 | `scripts/verify-customizations.mjs` | Checks sentinels, coverage against upstream, and WebDriver page objects. Run from the repo root. |
 
-Read all three documents before phase 1.
+Read these documents before phase 1.
+
+## Internal guide (MasterControl only)
+
+Details that are only for MasterControl are **not** in this public repository.
+They are in the internal guide, in the MC master site repository:
+`<master site>/docs/third-party-updates/pdfjs-update.md`
+(and `pdfjs-update.json`, which the script reads). It covers the test plan page,
+the automated tests and the requirements, the Artifactory upload, the MC site
+branch and PR rules, and the Jira fallback. Phase 1 finds the guide. If the
+guide is not there, tell the user which steps need it (phases 7 to 10), and
+ask the user for the details.
 
 ## Rules
 
@@ -29,17 +40,17 @@ Read all three documents before phase 1.
   `<JIRA>_merge-mozilla-v<tag>-into-mc-master` in this repository, and to the MC
   site feature branch of phases 8 and 10 (after you ask).
 - Ask the user before each of these actions, every time:
-  push `master` or tags; upload to Artifactory; create a Confluence page;
+  push `master` or tags; upload to Artifactory; create a wiki page;
   install a build into the user's MC site; push or edit any WebDriver test files
-  or `tests.txt`; open a PR; merge a PR.
-- The `trigger pipeline` label belongs to PRs in the MC site repository
-  (`mastercontrol`). It is not used in the pdf.js repository. Never add it.
+  or the pipeline test list; open a PR; merge a PR.
+- PR labels and title flags of the MC site repository are in the internal guide.
+  Never add the label that merges a PR. The user does that.
 - `master` must stay an exact copy of Mozilla's `master`. Never commit MC work to it.
 - Use a merge commit for the upstream merge. Never squash it.
 - The tasks `gulp mc-deploy-snapshot` and `mc-deploy-release` are the preferred
-  way to deploy, but they are broken now (QX-18361). Until they work, use the
-  manual upload with the generic-artifactory-zip-uploader. If the README says
-  that the tasks work again, use them (ask the user first).
+  way to deploy, but they are broken now. Until they work, the user uploads the
+  zip by hand (see the internal guide). If the README says that the tasks work
+  again, use them (ask the user first).
 - Do not use `git reset --hard` on an MC site folder. Do not use git worktrees.
 - If a step fails in a way that the documents do not cover, stop and ask.
 - Put every question to the user in one numbered list at the end of your message.
@@ -47,8 +58,7 @@ Read all three documents before phase 1.
 ## Phase 1 - Preflight
 
 1. Get the Jira key from the user. Read the story. Note its parent epic.
-   (If the Atlassian MCP fails with 403, use the Jira REST API with the user's
-   `ATLASSIAN_*` token variables.)
+   (If the Atlassian MCP fails, use the Jira REST API. The internal guide says how.)
 2. Run `git status`. The tree must be clean. Ignore `.idea/`.
 3. Check the remotes: `origin` is MC's fork, `upstream` is
    `git@github.com:mozilla/pdf.js.git`. Add `upstream` if it is missing.
@@ -75,6 +85,12 @@ Read all three documents before phase 1.
      (mark the entry `Status: absorbed upstream`); or the customization was lost
      (tell the user before you continue, because it needs its own fix).
 
+7. **Find the master MC site and the internal guide.** Check the user environment
+   variable `MC_MASTER_SITE`. If it is not set, ask the user for the path (it is
+   different for each person), then ask if you may set `MC_MASTER_SITE` as a user
+   environment variable for next time. Read
+   `<site>/docs/third-party-updates/pdfjs-update.md`.
+
 ## Phase 2 - Release survey (user chooses the tag)
 
 1. List the Mozilla tags newer than the last merged tag
@@ -82,13 +98,13 @@ Read all three documents before phase 1.
    `^v[0-9]+\.[0-9]+\.[0-9]+$`, and only the tags after the last merged tag).
 2. For each release, read the GitHub release notes
    (`gh release view <tag> --repo mozilla/pdf.js`, or the Tavily tools).
-3. Compare each release with `customizations.md` and `webdriver-contract.md`.
+3. Compare each release with `MC-CUSTOMIZATIONS.md` and `webdriver-contract.md`.
    For each release, look at the upstream diff of the files that MC changed:
    `git diff <last-tag> <tag> --stat -- <MC files>`.
 4. Flag these risks and say which release introduces them:
    - Changes to files in the registry (conflict likely).
    - Changes to the viewer DOM in the WebDriver contract.
-   - Removed or changed features that an FRS requirement needs
+   - Removed or changed features that a product requirement needs
      (see the red-flag rules in `webdriver-contract.md`).
    - Build tool, Node version, dependency or CI workflow changes.
    - Changes to find, print, download, annotation, views manager, or l10n.
@@ -97,13 +113,13 @@ Read all three documents before phase 1.
 
 ## Phase 3 - Capability check (red-flag check)
 
-Read `webdriver-contract.md` first. The FRS documents are optional.
+Read `webdriver-contract.md` first. The product requirements documents are optional.
 
-1. Find the tests that use the viewer (search method in `webdriver-contract.md`).
-   The master MC site is needed. Ask for its path now (see phase 7, step 1).
+1. Find the tests that use the viewer (search method in `webdriver-contract.md`
+   and the internal guide). The master MC site from phase 1 is needed.
 2. List the viewer actions that these tests perform.
-3. If the user can give the current FRS PDFs, extract the text and add the
-   requirements about the viewer. If not, say that the FRS check is skipped and
+3. If the user can give the current requirements documents, extract the text and add the
+   requirements about the viewer. If not, say that the requirements check is skipped and
    use the tests alone. Do not stop the work for this.
 4. For each action or requirement, decide if the chosen release keeps the
    capability (release notes plus `git diff <last-tag> <tag> -- web/viewer.html`).
@@ -126,7 +142,7 @@ Read `webdriver-contract.md` first. The FRS documents are optional.
    (for example `QX-12345_merge-mozilla-v6.3.289-into-mc-master`).
 2. `git merge v<tag>`.
 3. Resolve conflicts one file at a time. For each file, find its entries in
-   `customizations.md`. Keep the upstream change **and** the MC change.
+   `MC-CUSTOMIZATIONS.md`. Keep the upstream change **and** the MC change.
    For `package-lock.json`, take upstream's file, then run
    `npm install --package-lock-only` for MC's added packages. Do not hand-edit.
 4. Commit the merge with the message `<JIRA> Merge Mozilla v<tag> into mc-master`.
@@ -148,7 +164,7 @@ Read `webdriver-contract.md` first. The FRS documents are optional.
    remaining file. The script works per file only. Every hunk must trace to a
    registry entry. If a hunk has no entry, add one. If an entry has no hunk,
    it is stale. Also read the README for claims that the registry does not have.
-3. Check the cross-file dependencies in `customizations.md`
+3. Check the cross-file dependencies in `MC-CUSTOMIZATIONS.md`
    (IDs in `viewer.html` against `viewer.js`).
 4. Run the WebDriver contract checks (`webdriver-contract.md`, "Checks to run
    after the merge"). If a locator changed and the capability still exists, tell
@@ -164,11 +180,11 @@ Read `webdriver-contract.md` first. The FRS documents are optional.
 1. **Local development.** The developer works on the feature branch and tests
    local builds in their own site (phases 5 to 7).
 2. **Snapshot testing.** When the developer is comfortable, a snapshot build goes
-   to Artifactory. A feature branch in the MC site repository pins the snapshot.
-   The developer, the MC pipeline (PPR runs) and teammates all test with that MC
-   branch (phase 8). An independent verifier fills out the Confluence test plan.
-   The developer goes through the plan first, so that the verifier finds no
-   surprises.
+   to the artifact repository. A feature branch in the MC site repository pins
+   the snapshot. The developer, the MC pipeline (provisional pull request runs)
+   and teammates all test with that MC branch (phase 8). An independent verifier
+   fills out the test plan. The developer goes through the plan first, so that
+   the verifier finds no surprises.
 3. **Final integration.** After everyone has tested, reviewed and approved the
    pdf.js PR, the retro happens (phase 9). Then the PR merges, the release build
    is made and uploaded, the MC branch pins the release version, and the MC PR
@@ -182,53 +198,47 @@ can be an installed site. It usually has local changes that are not yours.
 - Never run `git stash`, `git clean`, `git reset --hard`, `git checkout .`,
   or `git checkout -- <path>` for files that you did not change.
 - Never use `git add -A`, `git add .` or `git commit -a`. Stage and commit by
-  path: `git commit -m "..." -- gradle/dependencies.gradle`.
+  path: `git commit -m "..." -- <file>`.
 - Do not force a branch switch. If git refuses, stop and tell the user.
-- If `gradle/dependencies.gradle` already has changes that you did not make,
-  stop and ask.
+- Branching from `origin/master` updates tracked files in the working tree. In an
+  installed site, branch from the current `HEAD` unless the user says otherwise.
+- If the file you must edit already has changes that you did not make, stop and ask.
 
 ## Phase 7 - Local testing (developer, in the user's site)
 
-1. Find the user's master MC site folder. Check the user environment variable
-   `MC_MASTER_SITE`. If it is not set, ask the user for the path (it is
-   different for each person). Then ask if you may set `MC_MASTER_SITE` as a
-   user environment variable for next time.
+1. Use the master MC site from phase 1.
 2. **Baseline.** Before you install anything, collect the browser console
    messages for a sample document in the viewer, with the site's current viewer
    (both the full viewer and the inline viewer). This is the baseline for step 4.
-   See step 4 for how to collect them.
 3. Ask if you may install the local build. Build with `npx gulp generic` (fast)
-   or `npx gulp mc-build`. The target is `<site>/services/StaticContent/js/PDFjs/`.
-   It must contain the `build` and `web` folders. Copy only those folders. Do not
-   delete other site files. **Clear the browser cache** (or turn on "Disable
-   cache" in the developer tools), or the browser keeps the old viewer. Check
-   the build line in the console: `(PDF.js: <version> [<commit>, Mozilla <tag>])`.
-4. **Console check (test plan case TC-16).** Open the same document and compare
-   all errors and warnings with the baseline.
+   or `npx gulp mc-build`. The install location in the site is in the README
+   ("Building during development"). It must contain the `build` and `web`
+   folders. Copy only those folders. Do not delete other site files. **Clear the
+   browser cache** (or turn on "Disable cache" in the developer tools), or the
+   browser keeps the old viewer. Check the build line in the console:
+   `(PDF.js: <version> [<commit>, Mozilla <tag>])`.
+4. **Console check.** Open the same document and compare all errors and warnings
+   with the baseline.
    - Decide about each **new** message with the user: fix an MC customization,
      update the registry or a page object, or accept it as a harmless upstream
      message. Past new errors pointed to changes that MC had to make.
    - Known existing message: see the "Known issue" in MC-RST-06 of the registry.
 5. **Checks that Claude can run (optional, ask first).** Claude can drive a
    browser (the Playwright MCP browser, or a separate Chrome with remote
-   debugging if the MCP browser is in use) to do the baseline and the console
-   check, and the test plan cases that need no human eye: control visibility
-   (TC-01, TC-02, TC-03, TC-09, TC-12, TC-13), Kangxi search (TC-14), and the
-   console (TC-16). Rules for this step:
+   debugging if the MCP browser is in use) to do the baseline, the console check,
+   and the test plan cases that need no human eye: control visibility, Kangxi
+   search, and the console. Rules for this step:
    - Use the test user and the sample document that the user names.
    - Go through the MC pages with the UI (menus, QuickNav, buttons). Do not open
      internal page addresses directly, and do not call page scripts.
    - Do not accept dialogs in a blanket way. Handle each dialog on purpose.
    - Report what Claude did and what it saw. Humans must still check the look
-     and feel (TC-06, TC-06a, TC-07, TC-08), printing (TC-04, TC-05), form
-     fields in Chromium (TC-10, TC-11) and the embedded find scroll (TC-15).
-6. **Test plan.** The developer goes through the whole Confluence test plan once
-   before any other person does. Ask the user if you should create the copy
-   (page rules are in phase 8, step 6).
-7. **WebDriver tests (smoke subset).** List the tests from `webdriver-contract.md`
-   (the smoke subset, plus tests that touch changed features). Offer: (a) run the
-   smoke subset locally with `webdriver_gizmo`; or (b) show the commands, and
-   the user runs them against their site.
+     and feel, printing, form fields in Chromium, and the embedded find scroll.
+6. **Test plan.** The developer goes through the whole test plan once before any
+   other person does. Ask the user if you should create the copy (phase 8, step 5).
+7. **Automated browser tests (smoke subset).** List the tests (the internal guide
+   has the subset, plus tests that touch changed features). Offer: (a) run the
+   smoke subset locally; or (b) show the commands, and the user runs them.
 8. Fix problems with new commits on the feature branch. Record the results.
 
 ## Phase 8 - Snapshot build and team testing
@@ -236,68 +246,39 @@ can be an installed site. It usually has local changes that are not yours.
 1. Ask the user if the developer is ready for team testing.
 2. On the feature branch, with a clean tree, run `npx gulp mc-build`. A branch
    other than `mc-master` gets a `-SNAPSHOT` zip: `mcPDFjs-<version>-SNAPSHOT.zip`.
-3. **The user uploads the zip** to Artifactory by hand (the deploy tasks are
-   broken now, QX-18361, so use the generic-artifactory-zip-uploader). Do not
-   continue until the user confirms: "I uploaded `mcPDFjs-<version>.zip`". The
-   location is `libs-snapshot-local/com/mastercontrol/mcPDFjs/<version>-SNAPSHOT/`.
-   A pin to a missing artifact breaks the site build.
-4. **MC feature branch (ask first for each step).** Use the master site from
-   phase 7 and the rules above.
-   - Read the site version from `mastercontrol.version` (for example `2027.2.0`).
-     The release label is `Version<major>.<minor>` (`Version2027.2`). The base
-     branch is `master`. A FedRAMP or release-branch update needs its own Jira
-     story and branch. Ask the user if they want that.
-   - Branch name: `<JIRA>_update-PDF.js_mozilla-v<tag>_Master_Version<major>.<minor>`
-     (example: `QX-12345_update-PDF.js_mozilla-v6.5.438_Master_Version2027.2`).
-     Check that the name is free (`git branch --list`, `git ls-remote --heads origin <name>`).
-     If it exists, **stop and ask the user.** Another person may have started.
-   - `git fetch origin`, then `git switch -c <name> origin/master`. If the site is
-     on another branch with work in progress, ask first.
-   - Edit only the `mcPDFjs` line in `gradle/dependencies.gradle`
-     (`jsBundles(group: 'com.mastercontrol', name: 'mcPDFjs', version: '<v>', ext: 'zip')`).
-     The version is the snapshot version, for example `6.5.<n>-SNAPSHOT`.
-   - Commit only that file. Message: `<JIRA> update pdf.js with v<tag>`. Ask
-     before you push.
-   - Ask before you open the PR (base `master`). Title: `<JIRA> update pdf.js with v<tag>`.
-     For provisional pull request runs (PPR), add `Test Only` and the tags that
-     fit the changes (for example `#REQUIRES PUBLISHING, PDF PUBLISHING, COPIES,
-     REQUIRES ACROBAT#`) to the title. Keep the body short: what changed, the
-     artifact version, links to the pdf.js PR and the test plan page.
-   - **WebDriver full run (optional, ask first).** Add the test IDs to
-     `pipeline/TestSets/tests.txt` (`SuperTests.txt` can be empty) on the MC
-     branch. Remind the user to remove them after the run.
-   - **Never add the `trigger pipeline` label.** The user adds it in phase 10.
-     A red `pr-head` check before that label is normal.
-5. **Who tests.** Everyone uses the MC feature branch that pins the snapshot: the
-   developer, the PPR runs and the teammates. Suggest to the user that a teammate
-   who did not write the change is the **independent verifier**. The verifier
-   fills out the test plan on Confluence. Say that the developer should finish
-   the test plan first (phase 7, step 6). Do not assign people; the user does.
-6. **Test plan page.** If the user agrees, create it:
-   - The master page is "Test Plan: PDF Viewer Component" (page ID 969671714,
-     space `PDFBombs`). Past copies are children of page 1295712382, with titles
-     that end in "PDF.js update - Test Plan". Find the most recent copy and use
-     its title pattern. Check that the parent is still the same.
-   - Create a copy of the master page under that parent (ask if the parent
-     changed). Use this story's key in the title. Clear the Result column.
-   - Add a row for each registry entry whose `Test:` line has no test plan case
-     (TC-xx) and no WebDriver test.
-   - The Kangxi file `kangxi-search-test.pdf` is attached to the master page.
-     Link to it, or attach it to the new page.
-   - Do not change the master page without the user's request.
+3. **The user uploads the zip** to the artifact repository (the internal guide
+   says how and where). Do not continue until the user confirms that the zip
+   with this exact version is uploaded. A pin to a missing artifact breaks the
+   site build.
+4. **MC feature branch (ask first for each step).** Follow "Rules for the MC site
+   repository" above and section "MC site branch and PR" of the internal guide:
+   the branch name, the one line to change, the commit message, and the PR
+   title and flags. Use the snapshot version in the pin. Ask before you push and
+   before you open the PR. Never add the label that merges the PR.
+5. **Test plan page.** If the user agrees, create the copy of the test plan page
+   as the internal guide describes. Add a row for each registry entry whose
+   `Test:` line has no test plan case and no automated test. Do not change the
+   master page without the user's request.
+6. **Who tests.** Everyone uses the MC feature branch that pins the snapshot: the
+   developer, the pipeline runs and the teammates. Suggest to the user that a
+   teammate who did not write the change is the **independent verifier**. The
+   verifier fills out the test plan. The developer finishes the plan first
+   (phase 7, step 6). Do not assign people; the user does.
 7. **Fixes during testing.** A fix is a new commit on the pdf.js feature branch.
    It needs a new snapshot (new version number): build, upload, change the pin,
    and ask the testers to repeat the affected cases.
-8. Record the results (test plan page, WebDriver results). If a test fails,
-   decide: viewer defect, page object change, or red flag (see the rules).
+8. Record the results. If a test fails, decide: viewer defect, page object
+   change, or red flag (see `webdriver-contract.md`).
 
 ## Phase 9 - Retro (before the final approval)
 
 Do this when the testing is complete, **before** the pdf.js PR gets its final
 approval and merges. No commit may follow the merge unless something went wrong.
 
-1. Update `customizations.md` (new, changed or absorbed entries, new tests).
-2. Update `webdriver-contract.md` (new locators, smoke subset).
+1. Update `MC-CUSTOMIZATIONS.md` (new, changed or absorbed entries, new tests).
+2. Update `webdriver-contract.md` and the internal guide (new locators, smoke
+   subset). The internal guide is in the MC site repository: tell the user which
+   changes it needs.
 3. Add new items to `gotchas.md` (only items that will recur).
 4. Update the test plan master page if the user agrees.
 5. Update the README section "Maintaining our fork" if the process changed.
@@ -312,16 +293,15 @@ approval and merges. No commit may follow the merge unless something went wrong.
    this in GitHub, or ask you to do it. Pull `mc-master` after the merge.
 3. On `mc-master`, with a clean tree, run `npx gulp mc-build`. The zip is now a
    release build: `mcPDFjs-<version>.zip`.
-4. **The user uploads the release zip** to Artifactory (same manual method).
-   Location: `libs-release-local/com/mastercontrol/mcPDFjs/<version>/`. Do not
-   continue until the user confirms.
+4. **The user uploads the release zip** (same manual method, release location in
+   the internal guide). Do not continue until the user confirms.
 5. Tag the build: run `npx gulp mc-tag` on `mc-master`. The tag is
    `v<version>-mc` and its message holds the Mozilla base. Ask the user before
    `npx gulp mc-tag --push` (or show the push command).
 6. Ask the user if you may add a Jira comment on the story with the artifact
    version, the tag name and the Mozilla base tag.
 7. **Update the MC feature branch** to the release version (same rules as phase
-   8, step 4: edit and commit only the `mcPDFjs` line, ask before the push).
-   Ask the teammates to review and approve the MC PR.
-8. **The user adds the `trigger pipeline` label** to the MC PR. The pipeline then
-   merges the PR. Never add it yourself. The work is done.
+   8, step 4: edit and commit only that line, ask before the push). Ask the
+   teammates to review and approve the MC PR.
+8. **The user adds the merge label** to the MC PR (the internal guide names it).
+   The pipeline then merges the PR. Never add it yourself. The work is done.

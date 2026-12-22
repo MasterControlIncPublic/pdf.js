@@ -90,10 +90,24 @@ const COMMON_WEB_FILES = [
   "web/debugger.{css,mjs}",
 ];
 
-const ARTIFACTORY_RELEASE_REPO_URL =
-  "https://mastercontrol.jfrog.io/artifactory/libs-release-local/";
-const ARTIFACTORY_SNAPSHOT_REPO_URL =
-  "https://mastercontrol.jfrog.io/artifactory/libs-snapshot-local/";
+// MC: the Artifactory context URL comes from the environment variable
+// `mc_artifactory_url` (for example https://<host>/artifactory), like the other
+// MC repositories. It is not stored in this repository.
+const ARTIFACTORY_RELEASE_REPO = "libs-release-local";
+const ARTIFACTORY_SNAPSHOT_REPO = "libs-snapshot-local";
+
+function getArtifactoryRepoURL(repo) {
+  const contextURL = process.env.mc_artifactory_url;
+  if (!contextURL) {
+    console.log(
+      "### The environment variable mc_artifactory_url is not set " +
+        "(expected: https://<host>/artifactory)."
+    );
+    process.exit(1);
+  }
+  const base = contextURL.endsWith("/") ? contextURL.slice(0, -1) : contextURL;
+  return base + "/" + repo + "/";
+}
 
 const CONFIG_FILE = "pdfjs.config";
 const config = JSON.parse(fs.readFileSync(CONFIG_FILE).toString());
@@ -568,9 +582,9 @@ function getDeployUrl(isRelease = false) {
   let version = getVersionJSON().version;
   let repoURL;
   if (isRelease) {
-    repoURL = ARTIFACTORY_RELEASE_REPO_URL;
+    repoURL = getArtifactoryRepoURL(ARTIFACTORY_RELEASE_REPO);
   } else {
-    repoURL = ARTIFACTORY_SNAPSHOT_REPO_URL;
+    repoURL = getArtifactoryRepoURL(ARTIFACTORY_SNAPSHOT_REPO);
     version += "-SNAPSHOT";
   }
   return repoURL + "com/mastercontrol/mcPDFjs/" + version;

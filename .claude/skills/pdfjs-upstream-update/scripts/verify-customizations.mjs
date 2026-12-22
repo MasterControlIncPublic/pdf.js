@@ -10,7 +10,7 @@
 //
 // --coverage <tag>  (run after the merge, with the NEW upstream tag; it compares
 //   the working tree with <tag>, so it also works before you commit the merge)
-//   3. Every file that differs from <tag> is named in customizations.md.
+//   3. Every file that differs from <tag> is named in MC-CUSTOMIZATIONS.md.
 //      A file that is not named is an unregistered customization.
 //   4. Every active entry names at least one file that still differs from <tag>.
 //      If not, Mozilla probably absorbed the change. Mark it
@@ -19,7 +19,10 @@
 // --webdriver <site-root>  (or set MC_MASTER_SITE)
 //   5. Every viewer element id and attribute that the WebDriver page objects
 //      use still exists in the viewer.
-//   6. Every test in the "Smoke:" line of webdriver-contract.md exists.
+//   6. Every smoke test exists.
+//   The page object locations and the smoke tests are MasterControl-internal.
+//   They come from <site-root>/docs/third-party-updates/pdfjs-update.json.
+//   The check is skipped if that file is not found.
 //
 // Exit code 1 if any check fails.
 import fs from "fs";
@@ -40,6 +43,7 @@ const argValue = name => {
 // Files that differ from upstream on purpose and are not "customizations".
 const COVERAGE_IGNORE = [
   /^README\.md$/,
+  /^MC-CUSTOMIZATIONS\.md$/,
   /^package-lock\.json$/,
   /^\.claude\//,
   /^\.idea\//,
@@ -52,7 +56,8 @@ const fail = msg => {
 };
 
 // ---- Parse the registry -------------------------------------------------
-const registryText = read(path.join(skillDir, "customizations.md"));
+const registryPath = path.join(repoRoot, "MC-CUSTOMIZATIONS.md");
+const registryText = read(registryPath);
 const entries = [];
 for (const block of registryText.split(/^(?=### MC-)/m).slice(1)) {
   const id = /^### (MC-[A-Z]+-\d+)/.exec(block)[1];
@@ -70,9 +75,9 @@ for (const block of registryText.split(/^(?=### MC-)/m).slice(1)) {
 
 // ---- 1 and 2: sentinels -------------------------------------------------
 let total = 0;
-for (const name of ["customizations.md", "webdriver-contract.md"]) {
+for (const registryFile of [registryPath]) {
   let entry = "(none)";
-  for (const line of read(path.join(skillDir, name)).split("\n")) {
+  for (const line of read(registryFile).split("\n")) {
     const heading = /^###\s+(MC-[A-Z]+-\d+)/.exec(line);
     if (heading) {
       entry = heading[1];
@@ -141,15 +146,18 @@ if (tag) {
 }
 
 // ---- 5 and 6: WebDriver page objects ------------------------------------
+// The locations come from the internal guide data in the MC site repository.
+const INTERNAL_JSON = "docs/third-party-updates/pdfjs-update.json";
 const site = argValue("--webdriver") ?? process.env.MC_MASTER_SITE;
 if (args.includes("--webdriver") || (site && !tag)) {
+  const jsonPath = site ? path.join(site, INTERNAL_JSON) : undefined;
   if (!site) {
     console.log("SKIP WebDriver checks: no site given and MC_MASTER_SITE is not set.");
+  } else if (!fs.existsSync(jsonPath)) {
+    console.log(`SKIP WebDriver checks: ${jsonPath} not found.`);
   } else {
-    const pagesDir = path.join(
-      site,
-      "services/Presentation/tests/gems/mastercontrol/lib/mastercontrol/pages"
-    );
+    const cfg = JSON.parse(read(jsonPath));
+    const pagesDir = path.join(site, cfg.pageObjectsDir);
     const viewerHtml = read(path.join(repoRoot, "web/viewer.html"));
     const webJs = fs
       .readdirSync(path.join(repoRoot, "web"))
@@ -157,19 +165,20 @@ if (args.includes("--webdriver") || (site && !tag)) {
       .map(f => read(path.join(repoRoot, "web", f)))
       .join("\n");
     let ids = 0;
-    for (const file of ["pdf_viewer.rb", "inline_pdf_viewer.rb"]) {
+    for (const file of cfg.pageObjects) {
       const full = path.join(pagesDir, file);
       if (!fs.existsSync(full)) {
         fail(`[webdriver] page object missing: ${full}`);
         continue;
       }
       const src = read(full);
-      // In pdf_viewer.rb only locators that take the frame argument belong to
-      // the pdf.js viewer. The other locators belong to the MC page.
-      const re =
-        file === "pdf_viewer.rb"
-          ? /\bid\("([\w-]+)",\s*frame\)/g
-          : /\bid\("([\w-]+)"\)/g;
+      // A page object can mix pdf.js locators (which take a `frame` argument)
+      // and host-page locators. Use the locators with a frame argument if the
+      // file has any. Otherwise use all locators.
+      const hasFrame = /\bid\("[\w-]+",\s*frame\)/.test(src);
+      const re = hasFrame
+        ? /\bid\("([\w-]+)",\s*frame\)/g
+        : /\bid\("([\w-]+)"\)/g;
       for (const m of src.matchAll(re)) {
         ids++;
         if (!viewerHtml.includes(`id="${m[1]}"`)) {
@@ -185,8 +194,7 @@ if (args.includes("--webdriver") || (site && !tag)) {
       }
     }
     console.log(`WebDriver: ${ids} viewer id(s) checked against web/viewer.html.`);
-    const smoke = /^Smoke:\s*(.+)$/m.exec(read(path.join(skillDir, "webdriver-contract.md")));
-    const testsRoot = path.join(site, "services/Presentation/tests/gems");
+    const testsRoot = path.join(site, cfg.testsRoot);
     const allTests = [];
     const walk = dir => {
       for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -201,9 +209,13 @@ if (args.includes("--webdriver") || (site && !tag)) {
         }
       }
     };
-    walk(testsRoot);
-    for (const t of (smoke?.[1] ?? "").split(",").map(s => s.trim()).filter(Boolean)) {
-      if (!allTests.includes(`${t.toLowerCase()}.rb`)) {
+    if (fs.existsSync(testsRoot)) {
+      walk(testsRoot);
+    } else {
+      fail(`[webdriver] tests folder missing: ${testsRoot}`);
+    }
+    for (const t of cfg.smoke ?? []) {
+      if (!allTests.includes(`${String(t).toLowerCase()}.rb`)) {
         fail(`[webdriver] smoke test "${t}" not found under ${testsRoot}`);
       }
     }
