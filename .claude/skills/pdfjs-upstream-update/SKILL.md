@@ -86,9 +86,15 @@ ask the user for the details.
      PRs, read PR status). Never use the default `gh` login for it. If the profile
      is missing or not logged in, offer the setup (README, "Pull requests"): the
      user runs the one-time login command in a normal terminal window (it asks
-     for the Enter key, so it does not work with the `!` prefix) and signs in to
-     the second account in a browser. `--hostname` is `github.com`, not the SSH
-     alias. If the user does not want it, give the
+     for the Enter key, so it does not work with the `!` prefix). `--hostname` is
+     `github.com`, not the SSH alias. **Stress these two points:** (1) the command
+     opens the user's default browser, which is probably signed in to the
+     enterprise (managed) account. The user must not authorize there. The user
+     opens `https://github.com/login/device` in a browser or profile that is
+     signed in to the second account, enters the code, and checks the account name
+     before approving. (2) After the login and after setting `PDFJS_GH_CONFIG_DIR`
+     (full path), the user must restart Claude Code, or this session does not see
+     the variable. If the user does not want it, give the
      compare link, the title and the body to paste in a browser that is signed in
      to the second account. Do not try other ways to open the PR.
    - Never ask for or print a token, and never read the credential files of `gh`

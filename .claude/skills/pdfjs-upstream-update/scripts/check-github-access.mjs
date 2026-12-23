@@ -214,7 +214,7 @@ if (gh.missing) {
         "WARN",
         "PDFJS_GH_CONFIG_DIR is set, but that gh profile is not logged in",
         GH_PROFILE,
-        `Log in with the second account: GH_CONFIG_DIR="${GH_PROFILE}" gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web (run it in a normal terminal window)`
+        `Log in with the second account: GH_CONFIG_DIR="${GH_PROFILE}" gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web --clipboard (run it in a normal terminal window, and authorize at https://github.com/login/device in a browser that is signed in to the SECOND account, not the managed one)`
       );
     }
   } else {
