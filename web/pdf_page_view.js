@@ -56,7 +56,7 @@ import { TextLayerBuilder } from "./text_layer_builder.js";
 import { XfaLayerBuilder } from "./xfa_layer_builder.js";
 
 /**
- * @typedef {Object} PDFPageViewOptions
+ * @typedef {object} PDFPageViewOptions
  * @property {HTMLDivElement} [container] - The viewer element.
  * @property {EventBus} eventBus - The application event bus.
  * @property {number} id - The page unique ID (normally its number).
@@ -101,11 +101,11 @@ import { XfaLayerBuilder } from "./xfa_layer_builder.js";
  *   affects. Then, when rendering a partial page (if `enableDetailCanvas` is
  *   enabled), it will only run through the operations that affect that portion.
  *   The default value is `false`.
- * @property {Object} [pageColors] - Overwrites background and foreground colors
+ * @property {object} [pageColors] - Overwrites background and foreground colors
  *   with user defined ones in order to improve readability in high contrast
  *   mode.
  * @property {L10n} [l10n] - Localization service.
- * @property {Object} [layerProperties] - The object that is used to lookup
+ * @property {object} [layerProperties] - The object that is used to lookup
  *   the necessary layer-properties.
  * @property {boolean} [enableAutoLinking] - Enable creation of hyperlinks from
  *   text that look like URLs. The default value is `true`.
@@ -479,7 +479,13 @@ class PDFPageView extends BasePDFPageView {
       this.#dispatchLayerRendered("annotationlayerrendered", error);
     }
 
-    if (this.#enableAutoLinking && textLayerPromise) {
+    // When re-rendering the page, with the annotationLayer kept,
+    // inferred links MAY have already been injected previously.
+    if (
+      this.#enableAutoLinking &&
+      textLayerPromise &&
+      !annotationLayer.linksInjected
+    ) {
       this.#injectLinkAnnotations(textLayerPromise, annotationLayer, textLayer);
     }
   }
@@ -548,6 +554,9 @@ class PDFPageView extends BasePDFPageView {
     }
   }
 
+  /**
+   * @returns {Promise<boolean>} Indicating if textLayer rendering was aborted.
+   */
   async #renderTextLayer() {
     let error = null;
     try {
@@ -564,7 +573,7 @@ class PDFPageView extends BasePDFPageView {
       });
     } catch (ex) {
       if (ex instanceof AbortException) {
-        return;
+        return true;
       }
       console.error("#renderTextLayer:", ex);
       error = ex;
@@ -572,6 +581,7 @@ class PDFPageView extends BasePDFPageView {
     this.#dispatchLayerRendered("textlayerrendered", error);
 
     this.#renderStructTreeLayer();
+    return false;
   }
 
   /**
@@ -608,13 +618,17 @@ class PDFPageView extends BasePDFPageView {
   async #injectLinkAnnotations(textLayerPromise, annotationLayer, textLayer) {
     let error = null;
     try {
-      await textLayerPromise;
+      const textLayerAborted = await textLayerPromise;
 
       if (
+        textLayerAborted ||
         annotationLayer !== this.annotationLayer ||
-        textLayer !== this.textLayer
+        textLayer !== this.textLayer ||
+        annotationLayer.linksInjected
       ) {
-        return; // Rendering was cancelled while the textLayerPromise resolved.
+        // Rendering was cancelled while the textLayerPromise resolved,
+        // or inferred links were previously injected in the annotationLayer.
+        return;
       }
       await annotationLayer.injectLinkAnnotations(
         Autolinker.processLinks(this)
@@ -716,6 +730,14 @@ class PDFPageView extends BasePDFPageView {
   }
 
   toggleEditingMode(isEditing) {
+    if (
+      typeof PDFJSDev === "undefined"
+        ? window.isGECKOVIEW
+        : PDFJSDev.test("GECKOVIEW")
+    ) {
+      // Keep existing annotations painted while adding signatures.
+      return;
+    }
     // The page can be invisible, consequently there's no annotation layer and
     // we can't know if there are editable annotations.
     // So to avoid any issue when the page is rendered the #isEditing flag must
@@ -754,7 +776,7 @@ class PDFPageView extends BasePDFPageView {
   }
 
   /**
-   * @typedef {Object} PDFPageViewUpdateParameters
+   * @typedef {object} PDFPageViewUpdateParameters
    * @property {number} [scale] The new scale, if specified.
    * @property {number} [rotation] The new rotation, if specified.
    * @property {Promise<OptionalContentConfig>} [optionalContentConfigPromise]
@@ -1054,6 +1076,7 @@ class PDFPageView extends BasePDFPageView {
       isEditing: this.#isEditing,
       recordOperations,
       recordImages,
+      partialFrames: true,
     };
   }
 
@@ -1191,7 +1214,10 @@ class PDFPageView extends BasePDFPageView {
     const resultPromise = this._drawCanvas(
       this._getRenderingContext(canvas, transform, recordBBoxes, recordImages),
       () => {
-        prevCanvas?.remove();
+        if (prevCanvas) {
+          prevCanvas.remove();
+          prevCanvas.width = prevCanvas.height = 0;
+        }
         this._resetCanvas();
       },
       renderTask => {

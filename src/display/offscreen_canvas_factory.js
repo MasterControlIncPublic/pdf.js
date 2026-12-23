@@ -1,4 +1,4 @@
-/* Copyright 2020 Mozilla Foundation
+/* Copyright 2015 Mozilla Foundation
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -13,12 +13,15 @@
  * limitations under the License.
  */
 
-class PDFObject {
-  constructor(data) {
-    this._expandos = Object.create(null);
-    this._send = data.send || null;
-    this._id = data.id || null;
+import { BaseCanvasFactory } from "./canvas_factory.js";
+
+class OffscreenCanvasFactory extends BaseCanvasFactory {
+  /**
+   * @ignore
+   */
+  _createCanvas(width, height) {
+    return new OffscreenCanvas(width, height);
   }
 }
 
-export { PDFObject };
+export { OffscreenCanvasFactory };

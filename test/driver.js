@@ -41,6 +41,7 @@ const IMAGE_RESOURCES_PATH = "/web/images/";
 const VIEWER_CSS = "../build/components/pdf_viewer.css";
 const VIEWER_LOCALE = "en-US";
 const WORKER_SRC = "../build/generic/build/pdf.worker.mjs";
+const RENDERER_SRC = "../build/generic/build/pdf.renderer.mjs";
 const RENDER_TASK_ON_CONTINUE_DELAY = 5; // ms
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -496,7 +497,7 @@ class Rasterize {
 }
 
 /**
- * @typedef {Object} DriverOptions
+ * @typedef {object} DriverOptions
  * @property {HTMLSpanElement} inflight - Field displaying the number of
  *   inflight requests.
  * @property {HTMLInputElement} disableScrolling - Checkbox to disable
@@ -534,6 +535,7 @@ class Driver {
   constructor(options) {
     // Configure the global worker options.
     GlobalWorkerOptions.workerSrc = WORKER_SRC;
+    GlobalWorkerOptions.rendererSrc = RENDERER_SRC;
 
     // We only need to initialize the `L10n`-instance here, since translation is
     // triggered by a `MutationObserver`; see e.g. `Rasterize.annotationLayer`.
@@ -643,7 +645,6 @@ class Driver {
    * A debugging tool to log to the terminal while tests are running.
    * XXX: This isn't currently referenced, but it's useful for debugging so
    * do not remove it.
-   *
    * @param {string} msg - The message to log, it will be prepended with the
    *    current PDF ID if there is one.
    */
@@ -743,15 +744,9 @@ class Driver {
 
       this._log(`[${++this.tasksDone}] ${task.id}:\n`);
 
-      // Support *linked* test-cases for the other suites, e.g. unit- and
-      // integration-tests, without needing to run them as reference-tests.
+      // Skip PDFs used by other test suites.
       if (task.type === "other") {
         this._log(`  Skipping file "${task.file}"\n`);
-
-        if (!task.link) {
-          this._nextPage(task, 'Expected "other" test-case to be linked.');
-          return;
-        }
         this._nextTask();
         return;
       }
@@ -954,6 +949,7 @@ class Driver {
       isOffscreenCanvasSupported:
         task.isOffscreenCanvasSupported === false ? false : undefined,
       disableFontFace: task.disableFontFace === true,
+      disableWorkerRendering: task.disableWorkerRendering === true,
       ...(this.#pdfWorker ? { worker: this.#pdfWorker } : {}),
     };
   }
@@ -989,11 +985,21 @@ class Driver {
     // Wipe out the link to the pdfdoc so it can be GC'ed.
     for (const task of [this.currentTask, ...this.taskQueue]) {
       if (task?.pdfDoc) {
-        destroyedPromises.push(task.pdfDoc.loadingTask.destroy());
+        destroyedPromises.push(
+          this.#destroyLoadingTask(task.pdfDoc.loadingTask)
+        );
         delete task.pdfDoc;
       }
     }
     return Promise.all(destroyedPromises);
+  }
+
+  async #destroyLoadingTask(loadingTask) {
+    if (window.__coverage__) {
+      // Collect coverage before destroy() terminates the renderer worker.
+      await fetchAndMergeWorkerCoverage(loadingTask._rendererWorker);
+    }
+    await loadingTask.destroy();
   }
 
   _exceptionToString(e) {
@@ -1133,8 +1139,8 @@ class Driver {
                   includeMarkedContent: true,
                   disableNormalization: true,
                 })
-                .then(function (textContent) {
-                  return task.type === "text"
+                .then(textContent =>
+                  task.type === "text"
                     ? Rasterize.textLayer(
                         textLayerContext,
                         viewport,
@@ -1144,8 +1150,8 @@ class Driver {
                         textLayerContext,
                         viewport,
                         textContent
-                      );
-                });
+                      )
+                );
             } else {
               textLayerCanvas = null;
               // We fetch the `eq` specific test subtypes here, to avoid
@@ -1185,16 +1191,18 @@ class Driver {
                   initPromise = page.getAnnotations({ intent: "display" });
                   annotationCanvasMap = new Map();
                 } else {
-                  initPromise = page.getXfa().then(function (xfaHtml) {
-                    return Rasterize.xfaLayer(
-                      annotationLayerContext,
-                      viewport,
-                      xfaHtml,
-                      task.fontRules,
-                      task.pdfDoc.annotationStorage,
-                      task.renderPrint
+                  initPromise = page
+                    .getXfa()
+                    .then(xfaHtml =>
+                      Rasterize.xfaLayer(
+                        annotationLayerContext,
+                        viewport,
+                        xfaHtml,
+                        task.fontRules,
+                        task.pdfDoc.annotationStorage,
+                        task.renderPrint
+                      )
                     );
-                  });
                 }
               } else {
                 annotationLayerCanvas = null;
@@ -1317,7 +1325,7 @@ class Driver {
                   const recordedBBoxes = page.recordedBBoxes;
 
                   const partialRenderContext = {
-                    canvasContext: ctx,
+                    canvas: this.canvas,
                     viewport,
                     optionalContentConfigPromise:
                       task.optionalContentConfigPromise,
@@ -1383,7 +1391,7 @@ class Driver {
                   completeRender(false);
                 }
               })
-              .catch(function (error) {
+              .catch(error => {
                 completeRender("render : " + error);
               });
           },

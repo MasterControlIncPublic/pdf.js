@@ -59,16 +59,9 @@ class ViewHistory {
   }
 
   async _readFromStorage() {
-    if (typeof PDFJSDev !== "undefined" && PDFJSDev.test("MOZCENTRAL")) {
-      return sessionStorage.getItem("pdfjs.history");
-    }
-    return localStorage.getItem("pdfjs.history");
-  }
-
-  async set(name, val) {
-    await this._initializedPromise;
-    this.file[name] = val;
-    return this._writeToStorage();
+    return typeof PDFJSDev !== "undefined" && PDFJSDev.test("MOZCENTRAL")
+      ? sessionStorage.getItem("pdfjs.history")
+      : localStorage.getItem("pdfjs.history");
   }
 
   async setMultiple(properties) {
@@ -77,12 +70,6 @@ class ViewHistory {
       this.file[name] = properties[name];
     }
     return this._writeToStorage();
-  }
-
-  async get(name, defaultValue) {
-    await this._initializedPromise;
-    const val = this.file[name];
-    return val !== undefined ? val : defaultValue;
   }
 
   async getMultiple(properties) {

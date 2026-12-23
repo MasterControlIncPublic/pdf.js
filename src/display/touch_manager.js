@@ -13,7 +13,8 @@
  * limitations under the License.
  */
 
-import { OutputScale, stopEvent } from "./display_utils.js";
+import { OutputScale } from "./display_utils.js";
+import { stopEvent } from "./dom_utils.js";
 
 function preventDefault(evt) {
   evt.preventDefault();
@@ -39,16 +40,16 @@ function stopTouchEvent(evt) {
 }
 
 /**
- * @typedef {Object} TouchManagerOptions
+ * @typedef {object} TouchManagerOptions
  * @property {HTMLElement | Window} container
- * @property {function} [isPinchingDisabled]
- * @property {function} [isPinchingStopped]
- * @property {function} [onPinchStart]
- * @property {function} [onPinching] - Called with the previous client
+ * @property {Function} [isPinchingDisabled]
+ * @property {Function} [isPinchingStopped]
+ * @property {Function} [onPinchStart]
+ * @property {Function} [onPinching] - Called with the previous client
  *   midpoint, the previous/current screen distance, and the client midpoint
  *   delta.
- * @property {function} [onPinchEnd]
- * @property {function} [onPanning] - Called with the client midpoint delta
+ * @property {Function} [onPinchEnd]
+ * @property {Function} [onPanning] - Called with the client midpoint delta
  *   when no scale update is emitted.
  * @property {AbortSignal} signal
  */

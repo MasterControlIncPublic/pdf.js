@@ -23,10 +23,10 @@ import { PageViewport } from "./page_viewport.js";
 import { XfaText } from "./xfa_text.js";
 
 /**
- * @typedef {Object} XfaLayerParameters
+ * @typedef {object} XfaLayerParameters
  * @property {PageViewport} viewport
  * @property {HTMLDivElement} div
- * @property {Object} xfaHtml
+ * @property {object} xfaHtml
  * @property {AnnotationStorage} [annotationStorage]
  * @property {PDFLinkService} linkService
  * @property {string} [intent] - (default value is 'display').
@@ -229,11 +229,11 @@ class XfaLayer {
       attributes.name = `${attributes.name}-${intent}`;
     }
     for (const [key, value] of Object.entries(attributes)) {
-      if (value === null || value === undefined) {
-        continue;
-      }
-
-      if (disallowedEventHandlerAttrRegExp.test(key)) {
+      if (
+        value === null ||
+        value === undefined ||
+        disallowedEventHandlerAttrRegExp.test(key)
+      ) {
         continue;
       }
 
@@ -312,7 +312,6 @@ class XfaLayer {
 
   /**
    * Render the XFA layer.
-   *
    * @param {XfaLayerParameters} parameters
    */
   static render(parameters) {
@@ -444,7 +443,6 @@ class XfaLayer {
 
   /**
    * Update the XFA layer.
-   *
    * @param {XfaLayerParameters} parameters
    */
   static update(parameters) {

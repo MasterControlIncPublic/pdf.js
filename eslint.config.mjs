@@ -2,6 +2,7 @@ import globals from "globals";
 
 import import_ from "eslint-plugin-import-x";
 import jasmine from "eslint-plugin-jasmine";
+import jsdoc from "eslint-plugin-jsdoc";
 import json from "@eslint/json";
 import noUnsanitized from "eslint-plugin-no-unsanitized";
 import perfectionist from "eslint-plugin-perfectionist";
@@ -96,7 +97,14 @@ export default [
     },
 
     settings: {
-      "import-x/resolver-next": [import_.createNodeResolver()],
+      "import-x/resolver-next": [
+        import_.createNodeResolver({
+          alias: {
+            "pdfjs-lib": [import.meta.dirname + "/web/pdfjs.js"],
+            pdfjs: [import.meta.dirname + "/src"],
+          },
+        }),
+      ],
     },
 
     languageOptions: {
@@ -128,6 +136,7 @@ export default [
             {
               target: "./web",
               from: "./src",
+              except: ["./pdf.worker.js"],
             },
           ],
         },
@@ -137,20 +146,18 @@ export default [
         "error",
         {
           ignore: [
-            "display",
-            "pdfjs",
-            "pdfjs-lib",
-            "pdfjs-web",
-            "web",
-            "@csstools/postcss-light-dark-function",
-            "fluent-bundle",
-            "fluent-dom",
-            "postcss-dir-pseudo-class",
-            "postcss-nesting",
-            "postcss-values-parser",
-            "stylelint",
+            "^display-",
+            "^web-",
+            "^@csstools/postcss-light-dark-function$",
+            "^fluent-bundle$",
+            "^fluent-dom$",
+            "^pdfjs-dist(/|$)",
+            "^postcss-dir-pseudo-class$",
+            "^postcss-nesting$",
+            "^postcss-values-parser$",
+            "^stylelint$",
             // See https://github.com/firebase/firebase-admin-node/discussions/1359.
-            "eslint-plugin-perfectionist",
+            "^eslint-plugin-perfectionist$",
           ],
         },
       ],
@@ -182,6 +189,7 @@ export default [
       "unicorn/prefer-at": "error",
       "unicorn/prefer-class-fields": "error",
       "unicorn/prefer-classlist-toggle": "error",
+      "unicorn/prefer-combined-guards": "error",
       "unicorn/prefer-date-now": "error",
       "unicorn/prefer-dom-node-append": "error",
       "unicorn/prefer-dom-node-remove": "error",
@@ -198,7 +206,10 @@ export default [
       "unicorn/prefer-negative-index": "error",
       "unicorn/prefer-optional-catch-binding": "error",
       "unicorn/prefer-regexp-test": "error",
+      "unicorn/prefer-set-methods": "error",
+      "unicorn/prefer-short-arrow-method": "error",
       "unicorn/prefer-single-call": "error",
+      "unicorn/prefer-smaller-scope": "error",
       "unicorn/prefer-string-replace-all": "error",
       "unicorn/prefer-string-starts-ends-with": "error",
       "unicorn/prefer-ternary": ["error", "only-single-line"],
@@ -315,7 +326,14 @@ export default [
       // Stylistic Issues
       "lines-between-class-members": ["error", "always"],
       "max-len": ["error", { code: 1000, comments: 80, ignoreUrls: true }],
-      "new-cap": ["error", { newIsCap: true, capIsNew: false }],
+      "new-cap": [
+        "error",
+        {
+          newIsCap: true,
+          newIsCapExceptionPattern: "constructor",
+          capIsNew: false,
+        },
+      ],
       "no-array-constructor": "error",
       "no-multiple-empty-lines": ["error", { max: 1, maxEOF: 0, maxBOF: 1 }],
       "no-nested-ternary": "error",
@@ -350,6 +368,12 @@ export default [
           selector: "CallExpression[callee.name='isName'][arguments.length<2]",
           message:
             "Use `instanceof Name` rather than `isName()` with one argument.",
+        },
+        {
+          selector:
+            "CallExpression[callee.object.name='Math'][callee.property.name=/^(max|min)$/][arguments.length>4]",
+          message:
+            "Avoid calling `Math.max`/`Math.min` with more than four arguments, since SpiderMonkey doesn't optimize those (nest the calls instead).",
         },
         {
           selector: "NewExpression[callee.name='Cmd']",
@@ -411,6 +435,61 @@ export default [
   },
 
   /* ======================================================================== *\
+                                   JSDoc
+  \* ======================================================================== */
+
+  {
+    files: jsFiles("."),
+
+    plugins: { jsdoc },
+
+    settings: {
+      jsdoc: {
+        tagNamePreference: { return: "returns" },
+      },
+    },
+
+    rules: {
+      "jsdoc/check-access": "error",
+      "jsdoc/check-alignment": "error",
+      "jsdoc/check-param-names": "error",
+      "jsdoc/check-property-names": "error",
+      // `@licstart`/`@licend` are GNU LibreJS tags, used in the license header.
+      "jsdoc/check-tag-names": [
+        "error",
+        { definedTags: ["licend", "licstart"] },
+      ],
+      "jsdoc/check-template-names": "error",
+      "jsdoc/check-types": "error",
+      "jsdoc/check-values": "error",
+      "jsdoc/empty-tags": "error",
+      "jsdoc/escape-inline-tags": "error",
+      "jsdoc/implements-on-classes": "error",
+      "jsdoc/multiline-blocks": "error",
+      "jsdoc/no-bad-blocks": "error",
+      "jsdoc/no-blank-block-descriptions": "error",
+      "jsdoc/no-blank-blocks": "error",
+      "jsdoc/no-multi-asterisks": "error",
+      "jsdoc/normalize-see-links": "error",
+      "jsdoc/require-asterisk-prefix": "error",
+      "jsdoc/require-param-name": "error",
+      "jsdoc/require-param-type": "error",
+      "jsdoc/require-property": "error",
+      "jsdoc/require-property-name": "error",
+      "jsdoc/require-property-type": "error",
+      "jsdoc/require-returns-check": "error",
+      "jsdoc/require-returns-type": "error",
+      "jsdoc/require-throws-description": "error",
+      "jsdoc/require-throws-type": "error",
+      "jsdoc/require-yields-check": "error",
+      "jsdoc/require-yields-description": "error",
+      "jsdoc/require-yields-type": "error",
+      "jsdoc/tag-lines": "error",
+      "jsdoc/valid-types": "error",
+    },
+  },
+
+  /* ======================================================================== *\
                             Test-specific rules
   \* ======================================================================== */
 
@@ -438,9 +517,15 @@ export default [
     },
   },
   {
+    files: jsFiles("web/internal"),
+    rules: {
+      // The debugger imports `src/` internals directly.
+      "import/no-restricted-paths": "off",
+    },
+  },
+  {
     files: jsFiles("test/unit"),
     rules: {
-      "import/no-unresolved": ["error", { ignore: ["pdfjs/"] }],
       "no-console": ["error", { allow: ["warn", "error"] }],
     },
   },

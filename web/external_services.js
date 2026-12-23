@@ -62,12 +62,17 @@ class BaseExternalServices {
    * an object exposing `verify(signature)` (and optionally
    * `viewCertificate(certificate)`) that resolves to a
    * `VerificationResult` — see `web/firefoxcom.js` for the exact shape.
-   *
-   * @returns {Object|null}
+   * @returns {object | null}
    */
   createSignatureVerifier() {
     return null;
   }
+
+  /**
+   * Platform appearance renderer; see `PDFDocumentProxy.saveDocument`.
+   * @type {?function(Array<object>): Promise<Uint8Array | null>}
+   */
+  printToPDF = null;
 
   updateEditorStates(data) {
     throw new Error("Not implemented: updateEditorStates");

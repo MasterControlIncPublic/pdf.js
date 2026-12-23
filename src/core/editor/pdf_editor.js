@@ -36,7 +36,7 @@ import {
   RefMap,
   RefSet,
 } from "../primitives.js";
-import { incrementalUpdate, writeValue } from "../writer.js";
+import { incrementalUpdate, writeObject, writeValue } from "../writer.js";
 import { isArrayEqual, makeArr, stringToBytes } from "../../shared/util.js";
 import { NameTree, NumberTree } from "../name_number_tree.js";
 import { stringToAsciiOrUTF16BE, stringToPDFString } from "../string_utils.js";
@@ -49,6 +49,12 @@ import { StringStream } from "../stream.js";
 
 const MAX_LEAVES_PER_PAGES_NODE = 16;
 const MAX_IN_NAME_TREE_NODE = 64;
+
+const INFO_CONFORMANCE_KEYS = [
+  "GTS_PDFXVersion",
+  "GTS_PDFXConformance",
+  "ISO_PDFEVersion",
+];
 
 class PageData {
   constructor(page, documentData) {
@@ -770,7 +776,7 @@ class PDFEditor {
   }
 
   /**
-   * @typedef {Object} PageInfo
+   * @typedef {object} PageInfo
    * @property {PDFDocument} [document]
    * @property {ImageBitmap} [image]
    *  image to insert as a synthetic page.
@@ -965,7 +971,7 @@ class PDFEditor {
   /**
    * Extract pages from the given documents.
    * @param {Array<PageInfo>} pageInfos
-   * @param {Object} annotationStorage - The annotation storage containing the
+   * @param {object} annotationStorage - The annotation storage containing the
    *  annotations to be merged into the new document.
    * @param {PDFDocument} primaryDocument - The document the annotation storage
    *  belongs to.
@@ -973,7 +979,7 @@ class PDFEditor {
    *  the annotations.
    * @param {WorkerTask} task - The worker task to use for reporting progress
    *  and cancellation.
-   * @return {Promise<void>}
+   * @returns {Promise<void>}
    */
   async extractPages(
     pageInfos,
@@ -1157,7 +1163,7 @@ class PDFEditor {
   /**
    * Collect the document data.
    * @param {DocumentData} documentData
-   * @return {Promise<void>}
+   * @returns {Promise<void>}
    */
   async #collectDocumentData(documentData) {
     const {
@@ -1780,7 +1786,7 @@ class PDFEditor {
 
   /**
    * Check whether an outline item has a valid destination in the output doc.
-   * @param {Object} item
+   * @param {object} item
    * @param {DocumentData} documentData
    * @returns {boolean}
    */
@@ -1798,10 +1804,11 @@ class PDFEditor {
       const name = documentData.dedupNamedDestinations.get(dest) || dest;
       return this.namedDestinations.has(name);
     }
-    if (Array.isArray(dest) && dest[0] instanceof Ref) {
-      return !!documentData.oldRefMapping.get(dest[0]);
-    }
-    return false;
+    return (
+      Array.isArray(dest) &&
+      dest[0] instanceof Ref &&
+      !!documentData.oldRefMapping.get(dest[0])
+    );
   }
 
   /**
@@ -1857,7 +1864,7 @@ class PDFEditor {
   /**
    * Write the destination or action of an outline item into the given dict.
    * @param {Dict} itemDict
-   * @param {Object} item
+   * @param {object} item
    * @returns {Promise<void>}
    */
   async #setOutlineItemDest(itemDict, item) {
@@ -2486,27 +2493,67 @@ class PDFEditor {
       await this.#collectDependencies(resources, true, xref)
     );
 
-    let newAnnots = null;
-
-    if (annotations) {
-      const newAnnotations = await this.#collectDependencies(
-        annotations,
-        true,
-        xref
-      );
-      this.#fixNamedDestinations(newAnnotations, dedupNamedDestinations);
-      if (Array.isArray(newAnnotations) && newAnnotations.length > 0) {
-        newAnnots = newAnnotations;
-      }
-    }
-
     const newAnnotations =
       documentData.document === this.#primaryDocument
         ? this.#newAnnotationsParams?.newAnnotationsByPage
             ?.get(page.pageIndex)
             ?.filter(({ copyLevel: level }) => (level ?? 0) === copyLevel)
         : null;
+    const deletedAnnotations = new RefSet();
+    for (const { id, deleted, popup, popupRef } of newAnnotations || []) {
+      if (!Ref.fromString(id)) {
+        continue;
+      }
+      if (deleted) {
+        deletedAnnotations.put(id);
+      }
+      if (popupRef && (deleted || popup?.deleted)) {
+        deletedAnnotations.put(popupRef);
+      }
+    }
+
+    let newAnnots = null;
+
+    if (annotations) {
+      const keptAnnotations = await this.#collectDependencies(
+        annotations.filter(
+          annotation =>
+            !(annotation instanceof Ref && deletedAnnotations.has(annotation))
+        ),
+        true,
+        xref
+      );
+      this.#fixNamedDestinations(keptAnnotations, dedupNamedDestinations);
+      if (Array.isArray(keptAnnotations) && keptAnnotations.length > 0) {
+        newAnnots = keptAnnotations;
+      }
+    }
+
     if (newAnnotations?.length) {
+      // Update edited annotations and popups in place.
+      const editedAnnotations = new RefSet();
+      const updateInPlace = (data, id) => {
+        const ref = id && oldRefMapping.get(id);
+        const dict = ref && this.xref[ref.num];
+        if (!(dict instanceof Dict)) {
+          return false;
+        }
+        data.ref = ref;
+        data.oldAnnotation = dict;
+        editedAnnotations.put(ref);
+        return true;
+      };
+      for (const annotation of newAnnotations) {
+        if (annotation.deleted || !updateInPlace(annotation, annotation.id)) {
+          continue;
+        }
+        delete annotation.id;
+        const { popup } = annotation;
+        if (popup && !popup.deleted) {
+          updateInPlace(popup, annotation.popupRef);
+        }
+      }
+
       const { handler, task, imagesPromises } = this.#newAnnotationsParams;
       const changes = new RefMap();
       const newData = await AnnotationFactory.saveNewAnnotations(
@@ -2522,7 +2569,9 @@ class PDFEditor {
       }
       newAnnots ||= [];
       for (const { ref } of newData.annotations) {
-        newAnnots.push(ref);
+        if (!editedAnnotations.has(ref)) {
+          newAnnots.push(ref);
+        }
       }
     }
 
@@ -2729,10 +2778,7 @@ class PDFEditor {
             if (keyA < keyB) {
               return -1;
             }
-            if (keyA > keyB) {
-              return 1;
-            }
-            return 0;
+            return keyA > keyB ? 1 : 0;
           }
         : ([keyA], [keyB]) => keyA - keyB
     );
@@ -2995,6 +3041,10 @@ class PDFEditor {
           infoMap.set(key, stringToPDFString(value));
         }
       }
+      // Remove these claims because extraction does not verify conformance.
+      for (const key of INFO_CONFORMANCE_KEYS) {
+        infoMap.delete(key);
+      }
     }
     infoMap.delete("ModDate");
     infoMap.set("CreationDate", getModificationDate());
@@ -3047,16 +3097,25 @@ class PDFEditor {
 
   /**
    * Create the changes required to write the new PDF document.
+   * @param {CipherTransformFactory|null} encrypt
+   * @param {Ref|null} encryptRef
    * @returns {Promise<[RefMap, Ref]>}
    */
-  async #createChanges() {
+  async #createChanges(encrypt, encryptRef) {
     const changes = new RefMap();
     changes.put(Ref.get(0, 0xffff), { data: null });
     for (let i = 1, ii = this.xref.length; i < ii; i++) {
+      const ref = Ref.get(i, 0);
+      const obj = this.xref[i];
       if (this.objStreamRefs?.has(i)) {
-        await this.#createObjectStream(Ref.get(i, 0), this.xref[i], changes);
+        await this.#createObjectStream(ref, obj, changes);
+      } else if (typeof obj === "string") {
+        // writeChanges expects strings to be serialized PDF objects.
+        const buffer = [];
+        await writeObject(ref, obj, buffer, { encrypt, encryptRef });
+        changes.put(ref, { data: buffer.join("") });
       } else {
-        changes.put(Ref.get(i, 0), { data: this.xref[i] });
+        changes.put(ref, { data: obj });
       }
     }
 
@@ -3103,7 +3162,10 @@ class PDFEditor {
     await this.#makeRoot();
     const infoMap = this.#makeInfo();
     const [encryptRef, encrypt, fileIds] = await this.#makeEncrypt();
-    const [changes, xrefTableRef] = await this.#createChanges();
+    const [changes, xrefTableRef] = await this.#createChanges(
+      encrypt,
+      encryptRef
+    );
 
     // Create the PDF header in order to help sniffers.
     // PDF version must be in the range 1.0 to 1.7 inclusive.
