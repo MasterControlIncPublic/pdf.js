@@ -53,7 +53,7 @@ Do this after you sync `master`. Keep this work separate from your story or defe
   - Compare `mc-master` with the last upstream tag that it contains. This shows only the MC changes. Use the GitHub compare tool, but be aware that it can mislead because of how it reads merge history: https://github.com/MasterControlIncPublic/pdf.js/compare/v4.3.136...MasterControlIncPublic:pdf.js:mc-master
   - Or use this command: `git diff v4.3.136 mc-master`
 - Commit the merge. This merge commit holds Mozilla's changes and only the conflict resolutions that the merge needs. Add no other commit to the merge branch.
-- Create a second branch from the merge branch (the **fix branch**): `<JIRA>_merge-mozilla-v<tag>-mc-fixes`. Do all other work on it: restore or adjust MC customizations, fix problems that the new release causes, update the registry and the docs, and add tests. Many commits are fine.
+- Create a second branch from the merge branch (the **fix branch**): `<JIRA>_merge-mozilla-v<tag>-post-merge-mc-fixes`. Do all other work on it: restore or adjust MC customizations, fix problems that the new release causes, update the registry and the docs, and add tests. Many commits are fine.
 - Make sure that the MC customizations are still in place and that the viewer works. Install the build from the fix branch in an MC site and run the test plan (see "Testing the viewer after a merge").
 - Open two PRs:
   - **PR A:** the merge branch into `mc-master`. It merges with a **merge commit, not a squash**. A merge commit keeps Mozilla's commit history. It also makes future merges possible. Put the Mozilla version in the PR title.

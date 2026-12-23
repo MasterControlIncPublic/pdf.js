@@ -38,7 +38,7 @@ ask the user for the details.
 - Work in the pdf.js repo (`mc-master` is the release branch).
 - You may commit and push **only** to the two feature branches of this update in
   this repository (the merge branch `<JIRA>_merge-mozilla-v<tag>-into-mc-master`
-  and the fix branch `<JIRA>_merge-mozilla-v<tag>-mc-fixes`, see phase 5), and to
+  and the fix branch `<JIRA>_merge-mozilla-v<tag>-post-merge-mc-fixes`, see phase 5), and to
   the MC site feature branch of phases 8 and 10 (after you ask).
 - **Two branches, two PRs.** The merge branch holds only Mozilla's merge commit.
   Every MC change after it (restoring or adjusting customizations, fixes,
@@ -179,10 +179,10 @@ Read `webdriver-contract.md` first. The product requirements documents are optio
    PR A merges with a **merge commit**. Open it early, so that the team can see
    the work.
 6. Create the **fix branch** from the merge branch:
-   `git switch -c <JIRA>_merge-mozilla-v<tag>-mc-fixes`. Check first that the name
+   `git switch -c <JIRA>_merge-mozilla-v<tag>-post-merge-mc-fixes`. Check first that the name
    is free (same rule as step 0). Ask the user, then push it and open **PR B** as a
    **draft**. Base: the **merge branch** (not `mc-master`). Title:
-   `<JIRA> MC changes for Mozilla v<tag>`. PR B merges with a **squash** into the
+   `<JIRA> merge mozilla v<tag> post merge mc fixes` (the branch name with spaces). PR B merges with a **squash** into the
    merge branch. Reviewers read PR B for the MC-specific changes. PR A mostly
    shows Mozilla's own changes. From now on, all work in phases 6 to 9 goes on the
    fix branch (many commits are fine).
