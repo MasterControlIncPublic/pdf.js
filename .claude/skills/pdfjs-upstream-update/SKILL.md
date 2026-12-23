@@ -287,7 +287,11 @@ can be an installed site. It usually has local changes that are not yours.
    ("Building during development"). It must contain the `build` and `web`
    folders. Copy only those folders. Do not delete other site files. **Clear the
    browser cache** (or turn on "Disable cache" in the developer tools), or the
-   browser keeps the old viewer. Check the build line in the console:
+   browser keeps the old viewer. **If Claude drives the browser (step 5),
+   Claude's own cache-disable commands are not enough** (see `gotchas.md`,
+   "Claude's own cache-disable is not enough"): ask the user to turn on
+   "Disable cache" in the DevTools panel attached to that browser window.
+   Check the build line in the console:
    `(PDF.js: <version> [<commit>, Mozilla <tag>])`.
 4. **Console check.** Open the same document and compare all errors and warnings
    with the baseline.

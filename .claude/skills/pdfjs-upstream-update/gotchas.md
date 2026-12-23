@@ -49,6 +49,15 @@ Simplified Technical English (short sentences, active voice). The retro phase of
 - **Test-PDF downloads.** `npx gulp unittest` and the reference tests download
   PDFs. A bad network leaves empty files. Delete the empty file and its `.error`
   marker, and run again.
+- **Endpoint security software can strip downloaded test PDFs.** On some
+  machines, endpoint security software quarantines or empties the PDFs that
+  `npx gulp unittest` downloads, every time, not only on the first run. The
+  failures all say `InvalidPDFException: The PDF file is empty`. Deleting the
+  empty files and the network check both look fine, and the failures still
+  come back. Ask the user if their endpoint security software intercepts
+  downloads. If so, these failures are local-environment noise, not a defect
+  from the merge. Check the list of failing test names stays the same across
+  a retry: that is the signature of this gotcha, not a new regression.
 
 ## Viewer
 
@@ -58,6 +67,15 @@ Simplified Technical English (short sentences, active voice). The retro phase of
 - **Upstream HTML moves.** Mozilla changes the toolbar, the views manager and the
   find bar in most releases. Compare the `id` values that `web/viewer.js` reads
   with `web/viewer.html`.
+- **Claude's own cache-disable is not enough when Claude drives the browser.**
+  A CDP command such as `Network.setCacheDisabled` from the Playwright MCP
+  browser does not stop the browser from serving the old viewer after a new
+  build is installed, even after a hard reload. The fix is the manual one in
+  phase 7, step 3: ask the user to turn on "Disable cache" in the DevTools
+  panel attached to that same browser window. That setting worked where the
+  programmatic one did not. Check the console build line
+  (`PDF.js: <version> [<commit>, Mozilla <tag>]`) after the fix, not only the
+  reload, to confirm the new build is the one that loaded.
 - **Find results use Fluent (l10n).** `#findResultsCount` gets its text from
   `data-l10n-id` and `data-l10n-args`. The WebDriver page object reads these
   attributes. A change in `pdf_find_bar.js` can break find tests.
