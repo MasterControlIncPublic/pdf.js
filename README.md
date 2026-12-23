@@ -1,153 +1,105 @@
 # MasterControl Fork info
-We forked PDF.js so that we could apply a few customizations to their viewer. We're working from a branch called mc-master. We've also added some gulp tasks to build and deploy to our artifactory instance. Follow the instructions from the original README below to install dependencies after you've checked out our branch.
+We forked PDF.js to apply a few customizations to its viewer. We work from a branch named `mc-master`. We also added gulp tasks that build the viewer and deploy it to our Artifactory instance. After you check out `mc-master`, use the instructions in the original README (below) to install the dependencies.
 
 ## Maintaining our fork
-The `master` branch in our fork should be identical to `master` on the upstream mozilla repo. Because of this it should always be safe to sync `master` with the upstream and push that to our repo without doing any special testing.
+The `master` branch in our fork must be identical to `master` in Mozilla's repository. It is always safe to sync `master` with upstream and push it to our repository. No special testing is necessary.
 
-### Synchronizing with upstream mozilla:pdf.js
-Since master is an untouched copy of Mozilla's master we can synchronize our fork as often as we'd like with no impacts to our MC functionality.
+### Updating to a new Mozilla release
+There are two ways to do this update. **Use one of them for the complete update. Do not mix them.**
 
-Perform the sync manually as described below:
+- **Option A (recommended): the Claude Code skill.** Open Claude Code in this repository and run:
 
-- add upstream remote to your working copy
+      /pdfjs-upstream-update QX-12345
+
+  Use the Jira key of your story. The skill guides the complete update: it chooses a release with you, merges it, checks the customizations, helps you test, and helps you release. It stops and asks before it does anything that other people can see (for example a push of `master`, a wiki page, or an upload). The skill is in [`.claude/skills/pdfjs-upstream-update/`](.claude/skills/pdfjs-upstream-update/SKILL.md).
+- **Option B: the manual steps.** Do the steps in "Manual update, step 1" and "Manual update, step 2" below, then "Testing the viewer after a merge" and "Deploying an artifact to Artifactory". The skill does the same steps.
+
+### Manual update, step 1: synchronize `master` with upstream
+(Option A does this for you.)
+
+`master` is an untouched copy of Mozilla's `master`. You can synchronize it as often as you want. The sync has no effect on MC functionality.
+
+Do the sync manually:
+
+- Add the upstream remote to your working copy.
     ```
     $ git remote add upstream git@github.com:mozilla/pdf.js.git
     $ git fetch upstream
     ```
-- merge `upstream/master` into our fork's master (`master` not `mc-master`)
+- Merge `upstream/master` into the `master` of our fork (`master`, not `mc-master`).
     ```
     $ git switch master
     $ git merge upstream/master
     ```
-- push `master` up to our fork's repo (include the new tags)
+- Push `master` to our fork's repository. Include the new tags.
     ```
     $ git push --tags origin master
     ```
 
-OR
+Do not use the "Sync Fork" button in the GitHub UI. It does not copy the tags.
 
-You can use the "Sync Fork" button in the github UI (NOTE: I don't believe this syncs tags, so please do the manual method above!)
+### Manual update, step 2: merge a release into `mc-master`
+(Option A does this for you.)
 
+Do this after you sync `master`. Keep this work separate from your story or defect work. This gives a clearer history.
 
-### Updating `mc-master` with changes from the upstream master
-This should be done after syncing master as described above. The idea here is to separate this type of sync from your story/defect work for better history tracking. 
-
-- Pick a release that you want to merge. Note: choose a released tag rather than master, since there could be unreleased/untested functionality in the master branch.
-- Merge the tagged commit into our `mc-master`. The first command creates a new branch based on mc-master and switches you to it.
+- Choose a mozilla release to merge. Choose a release tag, not `master`. The `master` branch can have unreleased and untested functionality.
+- Merge the tag into a new branch that is based on `mc-master`. The first command creates the branch and switches to it. Name the branch `<JIRA>_merge-mozilla-v<tag>-into-mc-master`.
     ```
-    $ git switch -c merge-v3.1.81-into-mc-master mc-master
-    $ git merge v3.1.81
+    $ git switch -c QX-12345_merge-mozilla-v6.3.289-into-mc-master mc-master
+    $ git merge v6.3.289
     ```
-- You're likely to have merge conflicts to resolve, good luck. Consider the suggestions below. 
-  - It can be helpful to compare our mc-master with the most recent tag it was based off of in order to see _only_ what MC has changed. Github's compare tool is could be handy but beware of how git histories are treated: https://github.com/MasterControlIncPublic/pdf.js/compare/v4.3.136...MasterControlIncPublic:pdf.js:mc-master
-  - An alternative would be to use a simple git-diff command `git diff v4.3.136 mc-master`
-- Make sure things still work and MC's customizations are still in place, deploy snapshot, test, etc
-- Create a merge commit PR for `merge-v3.1.81-into-mc-master` that will go in before your story branch PR goes in.
-  - **Make sure to use a merge commit PR (NOT a squash)** so that we retain Mozilla's commit history and future merges of this type are possible. In your PR title include which version from Mozilla has been merged in. **Note: when creating a PR make sure to select our repository and _not_ Mozilla's.**
+- Resolve the merge conflicts. These suggestions can help:
+  - Compare `mc-master` with the last upstream tag that it contains. This shows only the MC changes. Use the GitHub compare tool, but be aware that it can mislead because of how it reads merge history: https://github.com/MasterControlIncPublic/pdf.js/compare/v4.3.136...MasterControlIncPublic:pdf.js:mc-master
+  - Or use this command: `git diff v4.3.136 mc-master`
+- Make sure that the MC customizations are still in place and that the viewer works. Install the build in an MC site and run the test plan (see "Testing the viewer after a merge").
+- Create a merge commit PR for the merge branch. It must go in before your story branch PR.
+  - **Use a merge commit PR, not a squash.** A merge commit keeps Mozilla's commit history. It also makes future merges possible. Put the Mozilla version in the PR title.
+  - **Select our repository when you create the PR. Do not select Mozilla's repository.**
 
 ### Feature Work
-New feature work can be done as normal on a feature branch based off `mc-master`.
+Do new feature work on a feature branch that is based on `mc-master`.
 
-Use a **squash merge PR for new feature work** so that all your development commits don't bloat the history of `mc-master`.
+Use a **squash merge PR for new feature work**. This keeps the development commits out of the `mc-master` history.
 
 ### Changes We Have Made From Mainline
+The customizations registry lists all MC customizations:
+[`.claude/skills/pdfjs-upstream-update/customizations.md`](.claude/skills/pdfjs-upstream-update/customizations.md).
+Each entry has the files, the reason, a sentinel check, and a test.
+Add an entry in the same PR as each new customization.
 
-#### Build & Development
-* These README updates
-* The additional gulp tasks detailed below
-* Changed ESLint sourceType to "module" for Chrome extension to support ES6 imports (eslint.config.mjs)
-* Set `fail_ci_if_error: false` for the Codecov upload steps so CI doesn't fail on tokenless coverage uploads. Codecov was introduced upstream in v6; we don't use it and the fork has no `CODECOV_TOKEN`. (.github/workflows/ci.yml, coverage_browser_tests.yml, font_tests.yml, integration_tests.yml, unit_tests.yml)
-* Exempted our MC-added `web/mc_options.js` from the `lint-licenses` header check by adding it to the `NON_STANDARD_HEADER_FILES` set. The check hard-codes a `Copyright <year> Mozilla Foundation` regex, which `mc_options.js` can't satisfy; exempting it skips only the header check for that one file (no build/bundle or other-lint impact). (gulpfile.mjs)
+To check that all customizations remain in place, run this command from the repository root:
 
-#### Search & Text
-* **NFKC normalization for all browsers**: Enabled Unicode NFKC normalization (including Kangxi radicals U+2F00-U+2FD5) for all browsers, not just Firefox. This fixes search issues with Japanese text where PDFTron generates Kangxi radicals (e.g., ⼿ U+2F3F) instead of standard CJK characters (e.g., 手 U+624B). Mozilla made this Firefox-only in v5.4.449 (commit eee20cf13) due to ICU 78 updates, but Kangxi radicals have stable normalization across all browsers. (web/pdf_find_utils.js)
+    $ node .claude/skills/pdfjs-upstream-update/scripts/verify-customizations.mjs
 
-#### Security
-* Added DOMPurify sanitization for URL handling in Chrome extension to prevent XSS attacks (extensions/chromium/contentscript.js, package.json)
-* Fixed biased random number generation in Chrome extension using rejection sampling to avoid modulo bias (web/chromecom.js) - GitHub CodeQL alert #539
+### Testing the viewer after a merge
+1. Run the customization check from the repository root. All checks must pass:
 
-#### Bug Fixes
-* Temporary fix for file loading until https://github.com/mozilla/pdf.js/issues/20137 is resolved (web/app.js) (issue was closed but we're still experiencing the double encoding issues)
+       $ node .claude/skills/pdfjs-upstream-update/scripts/verify-customizations.mjs
 
-#### Feature Restrictions
-* We don't allow download (web/app.js)
-* We don't allow save (web/app.js)
-* We don't allow annotating/inking the pdf (web/viewer.html) (currently just hiding the button, we may want to find a more pdf.js way to disable editing)
-* We don't allow page management actions (copy/cut/delete/save pages) - hidden via viewsManagerStatus element (web/viewer.html)
-
-#### Styling & UI Customizations
-* **Theme & Colors**:
-  - Force light mode globally (`color-scheme: only light`) to avoid dark mode conflicts
-  - MC color variables: white toolbar, dark blue viewer (#243340), dark sidebar (#202c37)
-  - All colors centralized in `:root` CSS custom properties for easy maintenance (web/viewer.css)
-* **Views Manager (formerly sidebar)**:
-  - Dark theme with floating modal appearance (semi-transparent background with rounded corners)
-  - Light text on dark background with custom colors for thumbnails and outline tree items
-  - Applied via mcSidebar class (web/viewer.html, web/viewer.css)
-* **Box-sizing fixes**:
-  - Fixed #viewsManagerContent and #thumbnailsView to prevent horizontal scrollbar
-  - Removed problematic global `* { box-sizing: initial !important; }` rule
-* Custom toolbar styling via mcToolbar class - white background (web/viewer.html, web/viewer.css)
-* Custom viewer background via mcViewer class - dark blue (web/viewer.html, web/viewer.css)
-* Use plain HTML checkboxes in findbar instead of Mozilla's custom toggle buttons (web/viewer.html)
-* Added presentation mode button to main toolbar for easy access (web/viewer.html, web/viewer.js)
-* Removed page scroll mode from toolbar (web/viewer.html)
-* Include Global-complete styles (web/viewer.html)
-
-#### Configuration Changes
-* We change the print resolution (web/app_options.js)
-* Configurably can allow printing (web/pdf_print_service.js, app.js)
-* Turned off rendering of form field values via HTML canvas due to issues with it rendering correctly with hardware acceleration on in Chromium browsers (the default) (core/annotation.js)
-* Changed AnnotationMode to "ENABLE" which disables interactive form fields. This setting may be dependent on the form field rendering change above. (web/app_options.js)
-
-
-### Important: Cross-File Dependencies When Merging (does this section belong in AGENTS.md?)
-
-When merging Mozilla updates, be aware of these critical cross-file dependencies:
-
-#### HTML ↔ JavaScript Configuration
-- `web/viewer.html` button IDs must match `web/viewer.js` configuration
-- Example: If viewer.html has `id="presentationMode"`, viewer.js must have `getElementById("presentationMode")`
-- **Files to check together**: `web/viewer.html` + `web/viewer.js`
-
-#### CSS ↔ HTML Classes
-- Custom CSS classes (mcToolbar, mcViewer, mcSidebar, mcThumbnail) must be applied in HTML
-- **Files to check together**: `web/viewer.css` + `web/viewer.html` + `web/pdf_thumbnail_view.js`
-
-#### Business Logic ↔ UI
-- MCOptions usage must match UI elements
-- Print permission checks must align with print button visibility
-- **Files to check together**: `web/app.js` + `web/viewer.html`
-
-#### After Merge Validation Checklist
-1. Run `gulp generic` to ensure it builds without errors
-2. Open the viewer in a browser and check browser console for errors
-3. Verify all toolbar buttons load without null reference errors
-4. Test that hidden buttons (print, download, annotations) remain hidden
-5. Test that custom classes (mcToolbar, etc.) are applied and styled correctly
-
+2. Run `gulp mc-build`. Install the result in an MC site (see "Building during development").
+   **Test the viewer inside MasterControl.** Do not test it alone on the dev server. The viewer needs the MC site CSS and the MC page that embeds it.
+3. Copy the internal test plan page for the PDF viewer to a new page for your story. Do each test case on the new page, and record the result. The internal guide (see the skill) says where the test plan is and which automated tests to run.
 
 ### Building during development
-To build for use in MasterControl during developmental testing you can either run
+To build for use in MasterControl during development, run one of these commands:
 
     $ gulp generic
 
-Which will quickly build PDF.js for development purposes (not minified, packaged, etc)
-
-OR
+This builds PDF.js quickly for development. The result is not minified or packaged.
 
     $ gulp mc-build
 
-This will build PDF.js in a minified form and zip it up in a file named `mcPDFjs-<version>.zip`. This is the artifact that we deploy to artifactory.
+This builds the `generic` viewer (not minified, because Mozilla removed the minified viewer) and puts it in a zip file named `mcPDFjs-<version>.zip`. We deploy this file to Artifactory.
 
-You can copy the result (or unzip the mc artifact) into `<site>/services/StaticContent/js/PDFjs/` so that folder contains the `build` and `web` folders.
+Copy the result (or unzip the MC artifact) into `<site>/services/StaticContent/js/PDFjs/`. The folder must contain the `build` and `web` folders.
 
 ### Testing
 
-The PRs will run automated testing. You can do that locally with commands like `gulp unittest` (and possibly autofix some linting with the `--fix` argument)
+The PRs run automated tests. To run them locally, use commands such as `gulp unittest`. To fix some lint errors automatically, add the `--fix` argument.
 
 #### Browser Selection Cheatsheet
-Sometimes I have issues with the firefox unit test runner, so the commands below can be helpful
+The Firefox unit test runner sometimes fails. These commands can help:
 ```bash
 gulp unittest                # Both Firefox and Chrome (default)
 gulp unittest --noFirefox    # Chrome only
@@ -157,42 +109,36 @@ gulp unittest --headless     # Headless mode (faster)
 
 
 ### Deploying an artifact to Artifactory
-Please make sure you don't have any uncommitted changes as they'd be zipped and deployed in the artifact too. Create the following environment variables with your artifactory credentials. The password could use your artifactory API key.  `artifactory_username` and `artifactory_password`. The following commands will first call `mc-build`.
+Make sure that you have no uncommitted changes. The build puts them in the zip file. Set these environment variables (the names that `gulpfile.mjs` reads): `mc_artifactory_url` (the Artifactory context URL, `https://<host>/artifactory`, the same value as for the other MC repositories), `mc_artifactory_user` and `mc_artifactory_api_key`. The password can be your Artifactory API key. The deploy tasks call `mc-build` first.
+
+> **Known issue (QX-18361):** The deploy tasks `mc-deploy-snapshot` and `mc-deploy-release` are the preferred method, but they do not work now. Use the workaround below until we fix them. When the tasks work again, remove the workaround.
+
+**Workaround: upload the zip file manually.**
+1. Run `$ gulp mc-build`.
+2. Copy the `.zip` file from the `build` folder into the `generic-artifactory-zip-uploader` (see the internal guide for where to find it). Follow the README of that repository.
 
 #### Deploying a snapshot
-There is an issue with snapshots being deployed to artifactory using  `$ gulp mc-deploy-snapshot`.
-Instead, you will need to manually upload a snapshot to artifactory using the [generic-artifactory-zip-uploader](https://github.com/MasterControlInc/generic-artifactory-zip-uploader)
-1. run `$ gulp mc-build`
-2. Copy the `.zip` from the build folder to paste into the generic-artifactory-zip-uploader and follow README instructions for that repo.
-
-[//]: # (Deploy issue found with QX-18361, alternative method added until deploy issue can be resolved.)
-[//]: # (You should be able to deploy a snapshot to artifactory by running the following command.)
-
-[//]: # ()
-[//]: # (    $ gulp mc-deploy-snapshot)
+Preferred: `$ gulp mc-deploy-snapshot`. Until the task works, use the workaround above.
 
 #### Deploying a release
-**Only release builds from mc-master!** This will deploy straight to our libs-release-local repo, **you have been warned**.
+**Build releases only from `mc-master`.** A release goes directly to our `libs-release-local` repository. **Be careful.**
 
-There is an issue with releases being deployed to artifactory using  `$ gulp mc-deploy-release`.
-Instead, you will need to manually upload a release to artifactory using the [generic-artifactory-zip-uploader](https://github.com/MasterControlInc/generic-artifactory-zip-uploader)
-1. run `$ gulp mc-build`
-2. Copy the `.zip` from the build folder to paste into the generic-artifactory-zip-uploader and follow README instructions for that repo.
+Preferred: `$ gulp mc-deploy-release`. Before you run it, make sure that the version in `pdfjs.config` is correct. Until the task works, use the workaround above.
 
-[//]: # (Deploy issue found with QX-18361, alternative method added until deploy issue can be resolved.)
-[//]: # (First make sure the version is correct in pdfjs.config. Then run:)
+Tag the commit that you deployed. Run this task on `mc-master` after `mc-build` and after you upload the zip file:
 
-[//]: # ()
-[//]: # (    $ gulp mc-deploy-release)
+    $ npx gulp mc-tag
 
-Please don't forget to tag the commit you deployed and push the tags to the repository with commands similar to the following:
+The task refuses to run if you are not on `mc-master`, if the working tree has uncommitted changes, if HEAD is not the commit that `mc-build` built, or if the tag already exists. Add `--push` to push the tag to `origin`. Without `--push`, the task prints the push command. `mc-build` also prints a reminder when the tag does not exist.
 
-    $ git tag -a v3.1.37-mc -m "Release v3.1.37-mc"
-    $ git push --tags origin mc-master
-    
-We're using the tagname pattern of `v[versionNumber]-mc` like `v3.1.37-mc` to help differentiate our tags since we're building from a different branch and the commit counting (used in the automatic version number creation) will be different and likely _behind_ the Mozilla PDFjs numbers.
+Our tag pattern is `v<version>-mc`, for example `v6.3.415-mc`. The version is the version of the `mcPDFjs` artifact, so you can find the tag from the pinned version in the MC site repository without a lookup. The `-mc` suffix shows that the build is from `mc-master` and not from Mozilla. The commit count that makes the version number is different on `mc-master`, so the MC version number is usually behind the Mozilla PDF.js number.
 
-TODO: Consider changing our tagging practice to show both which mozilla tag we're based off of and which version the mc-build process built. Perhaps something like v4.3.136-moz_v4.3.238-mc or v4.3.136-mc238
+The Mozilla release that the build is based on is not in the tag name. It is in these places:
+- The tag message. Show it with `git tag -n9 v6.3.415-mc`.
+- `PDFjs/version.json` in the artifact (the `mozillaBase` field), and the browser console line when a document opens, for example `(PDF.js: 6.3.415 [ca483c74c, Mozilla v6.3.289])`.
+- The Jira story (a comment with the artifact version, the tag, and the Mozilla base) and the title of the merge PR.
+
+TODO: When `mc-deploy-release` works again, run `mc-tag` at the end of that task.
 
 # ORIGINAL README BELOW
 # PDF.js [![CI](https://github.com/mozilla/pdf.js/actions/workflows/ci.yml/badge.svg?query=branch%3Amaster)](https://github.com/mozilla/pdf.js/actions/workflows/ci.yml?query=branch%3Amaster) [![codecov](https://codecov.io/gh/mozilla/pdf.js/branch/master/graph/badge.svg)](https://codecov.io/gh/mozilla/pdf.js)
