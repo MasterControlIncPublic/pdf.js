@@ -85,8 +85,10 @@ ask the user for the details.
      repository as `GH_CONFIG_DIR="$PDFJS_GH_CONFIG_DIR" gh ...` (create and merge
      PRs, read PR status). Never use the default `gh` login for it. If the profile
      is missing or not logged in, offer the setup (README, "Pull requests"): the
-     user runs the one-time login command (with the `!` prefix, and signs in to
-     the second account in the browser). If the user does not want it, give the
+     user runs the one-time login command in a normal terminal window (it asks
+     for the Enter key, so it does not work with the `!` prefix) and signs in to
+     the second account in a browser. `--hostname` is `github.com`, not the SSH
+     alias. If the user does not want it, give the
      compare link, the title and the body to paste in a browser that is signed in
      to the second account. Do not try other ways to open the PR.
    - Never ask for or print a token, and never read the credential files of `gh`
