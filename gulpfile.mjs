@@ -3501,7 +3501,11 @@ function mcDeploy(deployUrl, done) {
       console.log(err);
       finish(err);
     })
-    .on("end", function () {
+    // `artifactoryUpload` is a through2 object-transform stream that never
+    // pushes data downstream, so nothing puts its readable side into flowing
+    // mode and "end" never fires. "finish" fires once the writable side has
+    // flushed every file, which is what signals the upload actually completed.
+    .on("finish", function () {
       console.log("Done uploading " + getTargetName() + " to " + deployUrl);
       console.log("### Please make sure to tag and push!");
       finish();
