@@ -44,7 +44,7 @@ Do not use the "Sync Fork" button in the GitHub UI. It does not copy the tags.
 Do this after you sync `master`. Keep this work separate from your story or defect work. This gives a clearer history.
 
 - Choose a mozilla release to merge. Choose a release tag, not `master`. The `master` branch can have unreleased and untested functionality.
-- Merge the tag into a new branch that is based on `mc-master`. The first command creates the branch and switches to it. Name the branch `<JIRA>_merge-mozilla-v<tag>-into-mc-master`.
+- Merge the tag into a new branch that is based on `mc-master` (the **merge branch**). The first command creates the branch and switches to it. Name the branch `<JIRA>_merge-mozilla-v<tag>-into-mc-master`.
     ```
     $ git switch -c QX-12345_merge-mozilla-v6.3.289-into-mc-master mc-master
     $ git merge v6.3.289
@@ -52,10 +52,15 @@ Do this after you sync `master`. Keep this work separate from your story or defe
 - Resolve the merge conflicts. These suggestions can help:
   - Compare `mc-master` with the last upstream tag that it contains. This shows only the MC changes. Use the GitHub compare tool, but be aware that it can mislead because of how it reads merge history: https://github.com/MasterControlIncPublic/pdf.js/compare/v4.3.136...MasterControlIncPublic:pdf.js:mc-master
   - Or use this command: `git diff v4.3.136 mc-master`
-- Make sure that the MC customizations are still in place and that the viewer works. Install the build in an MC site and run the test plan (see "Testing the viewer after a merge").
-- Create a merge commit PR for the merge branch. It must go in before your story branch PR.
-  - **Use a merge commit PR, not a squash.** A merge commit keeps Mozilla's commit history. It also makes future merges possible. Put the Mozilla version in the PR title.
-  - **Select our repository when you create the PR. Do not select Mozilla's repository.**
+- Commit the merge. This merge commit holds Mozilla's changes and only the conflict resolutions that the merge needs. Add no other commit to the merge branch.
+- Create a second branch from the merge branch (the **fix branch**): `<JIRA>_merge-mozilla-v<tag>-mc-fixes`. Do all other work on it: restore or adjust MC customizations, fix problems that the new release causes, update the registry and the docs, and add tests. Many commits are fine.
+- Make sure that the MC customizations are still in place and that the viewer works. Install the build from the fix branch in an MC site and run the test plan (see "Testing the viewer after a merge").
+- Open two PRs:
+  - **PR A:** the merge branch into `mc-master`. It merges with a **merge commit, not a squash**. A merge commit keeps Mozilla's commit history. It also makes future merges possible. Put the Mozilla version in the PR title.
+  - **PR B:** the fix branch into the **merge branch**. It merges with a **squash**. Reviewers read PR B for the MC-specific changes. PR A mostly shows Mozilla's own changes.
+  - **Select our repository when you create the PRs. Do not select Mozilla's repository.**
+- When both PRs are approved, merge PR B first (squash into the merge branch), then PR A (merge commit into `mc-master`). The result is Mozilla's merge commit plus one squashed commit with all MC changes. No commit may follow.
+- This PR pair must go in before your story branch PR.
 
 ### Feature Work
 Do new feature work on a feature branch that is based on `mc-master`.
