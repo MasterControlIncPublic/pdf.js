@@ -58,6 +58,17 @@ Simplified Technical English (short sentences, active voice). The retro phase of
   downloads. If so, these failures are local-environment noise, not a defect
   from the merge. Check the list of failing test names stays the same across
   a retry: that is the signature of this gotcha, not a new regression.
+- **`webdriver-gizmo` finds its own config. Do not go looking for one.** Run it
+  exactly as `bundle exec ruby bin/webdriver-gizmo <test-list-file> [--output
+  <path>] [--testsuite-name <name>]`, from the `mastercontrol-test-suite` gem
+  directory, with no `--config` flag. If the site is already set up for
+  WebDriver testing, the suite resolves its own configuration (for example an
+  `admin_user` key, and a site URL that is not the shared QA pool's
+  `qaweb.qalab.mc`) without help. Do not read `default_configuration.json` to
+  hunt for a config to pass in, and do not ask the user for one: that file is a
+  shared QA-pool default, not this site's config, and passing `--config` with
+  it (or a guessed path) points the run at the wrong environment. The flag is
+  `--testsuite-name`, not `--xml_testsuite_name`.
 
 ## Viewer
 

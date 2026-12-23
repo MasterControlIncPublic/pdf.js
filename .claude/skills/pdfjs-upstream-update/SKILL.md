@@ -321,6 +321,8 @@ can be an installed site. It usually has local changes that are not yours.
    has the subset, plus tests that use the find helpers and the first-text-span
    locator, plus tests that touch changed features). Offer: (a) run the
    smoke subset locally; or (b) show the commands, and the user runs them.
+   Run `webdriver-gizmo` with no `--config` flag — see the gotcha on this in
+   `gotchas.md` ("Build and CI") before guessing at or hunting for a config file.
 9. Fix problems with new commits on the fix branch. Record the results.
 
 ## Phase 8 - Snapshot build and team testing
