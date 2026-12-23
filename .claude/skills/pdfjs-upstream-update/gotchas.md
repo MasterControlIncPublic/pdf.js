@@ -26,6 +26,11 @@ Simplified Technical English (short sentences, active voice). The retro phase of
   the sentinel script, and read the whole `web/viewer.html` diff against the
   upstream tag, not only the conflict hunks.
 
+- **A second GitHub account is needed.** The fork is in a different organization,
+  and the MC managed account cannot access it. After a long break, the key, the
+  SSH config or the membership may be gone. Run `scripts/check-github-access.mjs`
+  at the start of every run (README, "Access to this repository").
+
 ## Build and CI
 
 - **`package-lock.json`.** Keep it equal to upstream's lock file plus only the MC

@@ -68,6 +68,23 @@ ask the user for the details.
 2. Run `git status`. The tree must be clean. Ignore `.idea/`.
 3. Check the remotes: `origin` is MC's fork, `upstream` is
    `git@github.com:mozilla/pdf.js.git`. Add `upstream` if it is missing.
+   **Check the GitHub access.** This repository is in a different GitHub
+   organization from the other MC repositories. The user needs a second GitHub
+   account and an SSH host alias (README, "Access to this repository"). Run
+   `node .claude/skills/pdfjs-upstream-update/scripts/check-github-access.mjs`.
+   - If the result is `NOT READY`, stop. Explain the failed item in plain words
+     and guide the user step by step through the README section. You cannot read
+     or change `~/.ssh`, and you must not ask for or print a private key. Show the
+     user the exact SSH config block and the commands, and let the user make the
+     change (the user can run a command in this session with the `!` prefix).
+     Run the script again after each fix.
+   - Warnings do not stop the work. Say what they mean. A `gh` warning means that
+     `gh` cannot create pull requests with the active account. When a step needs a
+     PR, give the user the compare link, the title and the body to paste in a
+     browser that is signed in to the second account. Do not try other ways to
+     open the PR.
+   - Re-run the script at the start of every run. A setup that worked before can
+     break (a removed key, a replaced SSH config).
 4. Run `git fetch upstream --tags`.
 5. Find the last merged Mozilla tag. Use the git history, not a typed value:
    `git tag --merged mc-master --list "v[0-9]*" --sort=-version:refname`, then

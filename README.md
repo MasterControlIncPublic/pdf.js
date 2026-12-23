@@ -1,6 +1,43 @@
 # MasterControl Fork info
 We forked PDF.js to apply a few customizations to its viewer. We work from a branch named `mc-master`. We also added gulp tasks that build the viewer and deploy it to our Artifactory instance. After you check out `mc-master`, use the instructions in the original README (below) to install the dependencies.
 
+> **Heads up: you need a second GitHub account for this repository.** This fork is in the `MasterControlIncPublic` GitHub organization. Your MasterControl work account (a GitHub Enterprise Managed User) cannot access it. You need another GitHub account that is a member of that organization, and an SSH setup that uses it for this repository only. See [Access to this repository](#access-to-this-repository). To test your setup, run `node .claude/skills/pdfjs-upstream-update/scripts/check-github-access.mjs`.
+
+## Access to this repository
+Most MasterControl repositories use your managed work account. This one does not. A managed account cannot read or write a repository in a different organization, and it cannot open pull requests there. You will see errors such as `Repository not found`, `Permission denied (publickey)`, or `As an Enterprise Managed User, you cannot access this content`.
+
+You need:
+- a GitHub account that is **not** your managed work account;
+- membership of the `MasterControlIncPublic` organization with write access to `pdf.js` (ask an owner of the organization);
+- an SSH key for that account, and an SSH host alias that uses it only for this repository.
+
+### One-time setup
+1. **Make an SSH key for the second account.** Run `ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_mcPublic -C "pdf.js fork"`. Add the public key (the `.pub` file) to the second account: GitHub > Settings > SSH and GPG keys. Never share or commit the private key.
+2. **Add a host alias to your SSH config.** The file is `~/.ssh/config` (on Windows: `C:\Users\<you>\.ssh\config`). Add this block:
+    ```
+    Host github.com-mcPublic
+      HostName github.com
+      User git
+      IdentityFile ~/.ssh/id_ed25519_mcPublic
+      IdentitiesOnly yes
+    ```
+   SSH then uses the second account's key for this alias only. Your work key stays in use for all other repositories. `IdentitiesOnly yes` is important: without it, SSH can offer your work key first.
+3. **Use the alias in the remote.**
+   - New clone: `git clone git@github.com-mcPublic:MasterControlIncPublic/pdf.js.git`
+   - Existing clone: `git remote set-url origin git@github.com-mcPublic:MasterControlIncPublic/pdf.js.git`
+   - Keep `upstream` as `https://github.com/mozilla/pdf.js.git`. It needs no account.
+4. **Set your commit identity for this repository only.** This is a public repository, so the name and email show in the history. Run `git config user.name "Your Name"` and `git config user.email "<address you want to be public>"` (no `--global`). GitHub offers a no-reply address in Settings > Emails.
+5. **Check it.** `ssh -T git@github.com-mcPublic` must answer `Hi <second account>!`. Then run `node .claude/skills/pdfjs-upstream-update/scripts/check-github-access.mjs`. It checks the remote, the alias, the account, read and write access, and `gh`, and it tells you what to fix. It does not read your keys or change any setting.
+
+### Pull requests
+Open pull requests in a browser (or a separate browser profile) that is signed in to the second account. To use the GitHub CLI instead, run `gh auth login` for the second account, then `gh auth switch --user <second account>`. `gh auth status` shows the active account. With the managed account, `gh pr create` fails with the error above.
+
+### Common problems
+- **`Repository not found` or `Permission denied` on fetch or push:** SSH is using the wrong key, or the account is not in the organization. Run the check script and `ssh -T git@github.com-mcPublic`.
+- **It worked before, and now it fails after a long break:** the key can be removed from the account, the SSH config can be replaced, or the organization membership can end. Run the check script.
+- **A password prompt appears:** the remote uses HTTPS. Use `git remote set-url` as in step 3.
+- **Your work email shows in the history:** set the identity for this repository (step 4). Commits that are already pushed keep the old identity.
+
 ## Maintaining our fork
 The `master` branch in our fork must be identical to `master` in Mozilla's repository. It is always safe to sync `master` with upstream and push it to our repository. No special testing is necessary.
 
