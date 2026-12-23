@@ -20,8 +20,24 @@ const EXPECTED_OWNER = "mastercontrolincpublic";
 const results = [];
 let failed = false;
 
-function run(cmd, args, timeoutMs = 20000) {
-  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: timeoutMs });
+// A separate gh profile for this repository (like the SSH host alias): set the
+// environment variable PDFJS_GH_CONFIG_DIR to a folder, and log in there with the
+// second account. The default gh login (the managed account) is not changed.
+const GH_PROFILE = process.env.PDFJS_GH_CONFIG_DIR;
+const GH_ENV = GH_PROFILE ? { GH_CONFIG_DIR: GH_PROFILE } : {};
+
+function run(cmd, args, timeoutMs = 20000, extraEnv = {}) {
+  // Never wait for a password or a credential window.
+  const r = spawnSync(cmd, args, {
+    encoding: "utf8",
+    timeout: timeoutMs,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GCM_INTERACTIVE: "never",
+      ...extraEnv,
+    },
+  });
   return {
     ok: r.status === 0,
     out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim(),
@@ -116,6 +132,7 @@ if (url.startsWith("https://")) {
 
 // 3. Which GitHub account does this SSH connection use?
 let who;
+let sshFailed = false;
 if (!url.startsWith("https://")) {
   const t = run("ssh", ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", `git@${host}`]);
   who = /Hi ([\w-]+)!/.exec(t.out)?.[1];
@@ -127,6 +144,7 @@ if (!url.startsWith("https://")) {
       "If it is your MasterControl Enterprise Managed User account, the checks below fail."
     );
   } else {
+    sshFailed = true;
     report(
       "FAIL",
       "SSH authentication to GitHub failed",
@@ -137,15 +155,19 @@ if (!url.startsWith("https://")) {
 }
 
 // 4. Read access.
-const ls = run("git", ["ls-remote", "--heads", "origin", "mc-master"], 40000);
-if (ls.ok && ls.out) {
+const ls = sshFailed
+  ? { ok: false, out: "" }
+  : run("git", ["ls-remote", "origin", "HEAD"], 40000);
+if (sshFailed) {
+  report("INFO", "Read and write checks skipped", "SSH authentication failed (see above).");
+} else if (ls.ok && ls.out) {
   report("PASS", "Read access works (git ls-remote)", "");
 } else {
   report(
     "FAIL",
     "Cannot read the repository",
     ls.out.split("\n").slice(-2).join(" ") || "Empty answer.",
-    "The account that SSH uses is probably not in the MasterControlIncPublic organization, or it has no access to pdf.js. Ask an owner of the organization to add it."
+    "The account that SSH uses is probably not in the MasterControlIncPublic organization, or it has no access to pdf.js (or the repository name is wrong). Ask the GitHub admins to add the second account."
   );
 }
 
@@ -163,7 +185,10 @@ if (ls.ok) {
       "FAIL",
       "Cannot push to the repository",
       p.out.split("\n").slice(-2).join(" "),
-      "The account can read but not write. Ask an owner of the organization for write access to pdf.js."
+      `The account in use${who ? ` ("${who}")` : ""} can read but not write. ` +
+        "If that is your MasterControl managed account, or any account other than the second account, " +
+        "set up the host alias and the remote URL for the second account (README, \"Access to this repository\"). " +
+        "If it is the second account, ask the GitHub admins for write access to pdf.js."
     );
   }
 }
@@ -177,9 +202,35 @@ if (gh.missing) {
     "It is optional. You can open pull requests in a browser that is signed in to the second account."
   );
 } else {
-  const api = run("gh", ["api", `repos/${owner}/${repo}`, "--jq", ".permissions.push"], 40000);
-  if (api.ok && api.out === "true") {
-    report("PASS", "gh can push to the repository (the active gh account has write access)", "");
+  let profileOk = true;
+  if (GH_PROFILE) {
+    const st = run("gh", ["auth", "status"], 20000, GH_ENV);
+    const acct = /Logged in to github\.com account ([\w-]+)/.exec(st.out)?.[1];
+    if (acct) {
+      report("PASS", `The separate gh profile (PDFJS_GH_CONFIG_DIR) is logged in as "${acct}"`, GH_PROFILE);
+    } else {
+      profileOk = false;
+      report(
+        "WARN",
+        "PDFJS_GH_CONFIG_DIR is set, but that gh profile is not logged in",
+        GH_PROFILE,
+        `Log in with the second account: GH_CONFIG_DIR="${GH_PROFILE}" gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web`
+      );
+    }
+  } else {
+    report(
+      "INFO",
+      "No separate gh profile is set (PDFJS_GH_CONFIG_DIR)",
+      "A separate profile lets gh act as the second account for this repository only, so Claude and scripts can open pull requests. See README, \"Pull requests\"."
+    );
+  }
+  const api = profileOk
+    ? run("gh", ["api", `repos/${owner}/${repo}`, "--jq", ".permissions.push"], 40000, GH_ENV)
+    : { ok: false, out: "" };
+  if (!profileOk) {
+    // The warning above already tells what to do.
+  } else if (api.ok && api.out === "true") {
+    report("PASS", "gh can push to the repository (the gh account in use has write access)", "");
   } else if (api.ok && api.out === "false") {
     report(
       "WARN",

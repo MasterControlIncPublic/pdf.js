@@ -78,11 +78,19 @@ ask the user for the details.
      user the exact SSH config block and the commands, and let the user make the
      change (the user can run a command in this session with the `!` prefix).
      Run the script again after each fix.
-   - Warnings do not stop the work. Say what they mean. A `gh` warning means that
-     `gh` cannot create pull requests with the active account. When a step needs a
-     PR, give the user the compare link, the title and the body to paste in a
-     browser that is signed in to the second account. Do not try other ways to
-     open the PR.
+   - Warnings do not stop the work. Say what they mean.
+   - **`gh` for this repository.** The managed account cannot create or merge pull
+     requests here. If `PDFJS_GH_CONFIG_DIR` is set and the script shows that the
+     separate `gh` profile is logged in, run every `gh` command for this
+     repository as `GH_CONFIG_DIR="$PDFJS_GH_CONFIG_DIR" gh ...` (create and merge
+     PRs, read PR status). Never use the default `gh` login for it. If the profile
+     is missing or not logged in, offer the setup (README, "Pull requests"): the
+     user runs the one-time login command (with the `!` prefix, and signs in to
+     the second account in the browser). If the user does not want it, give the
+     compare link, the title and the body to paste in a browser that is signed in
+     to the second account. Do not try other ways to open the PR.
+   - Never ask for or print a token, and never read the credential files of `gh`
+     or SSH.
    - Re-run the script at the start of every run. A setup that worked before can
      break (a removed key, a replaced SSH config).
 4. Run `git fetch upstream --tags`.

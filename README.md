@@ -30,7 +30,14 @@ You need:
 5. **Check it.** `ssh -T git@github.com-mcPublic` must answer `Hi <second account>!`. Then run `node .claude/skills/pdfjs-upstream-update/scripts/check-github-access.mjs`. It checks the remote, the alias, the account, read and write access, and `gh`, and it tells you what to fix. It does not read your keys or change any setting.
 
 ### Pull requests
-Open pull requests in a browser (or a separate browser profile) that is signed in to the second account. To use the GitHub CLI instead, run `gh auth login` for the second account, then `gh auth switch --user <second account>`. `gh auth status` shows the active account. With the managed account, `gh pr create` fails with the error above.
+Open and change pull requests as the second account. With the managed account, `gh pr create` fails with the error above. Choose one way:
+- **A separate `gh` profile (recommended).** It works like the SSH alias: `gh` acts as the second account for this repository only, and your normal `gh` login (the managed account) does not change. Scripts and Claude can then open and merge pull requests for you.
+  1. Log in once, in a folder of your choice, with the second account (the browser opens for the sign-in): `GH_CONFIG_DIR=~/.config/gh-mcpublic gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web`
+  2. Set the user environment variable `PDFJS_GH_CONFIG_DIR` to that folder. The check script and the skill use it.
+  3. For your own commands, set `GH_CONFIG_DIR` for that one command. Bash: `GH_CONFIG_DIR="$PDFJS_GH_CONFIG_DIR" gh pr create ...`. PowerShell: `$env:GH_CONFIG_DIR = $env:PDFJS_GH_CONFIG_DIR; gh pr create ...`
+- **Switch accounts.** Run `gh auth login` for the second account in the normal profile. Run `gh auth switch --user <second account>` before work on this repository and switch back for MasterControl repositories. `gh auth status` shows the active account. This is easy to forget.
+- **A browser.** Sign in to GitHub with the second account in a separate browser profile, and use the website.
+- **A token in `GH_TOKEN`** overrides the `gh` login for a command. We do not recommend it. If you use it, use a fine-grained token that is limited to this repository, and never put it in a file, a commit or a chat.
 
 ### Common problems
 - **`Repository not found` or `Permission denied` on fetch or push:** SSH is using the wrong key, or the account is not in the organization. Run the check script and `ssh -T git@github.com-mcPublic`.
