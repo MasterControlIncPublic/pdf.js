@@ -317,11 +317,15 @@ can be an installed site. It usually has local changes that are not yours.
    "skipped by the user" and the reason in the test results.
 7. **Test plan.** The developer goes through the whole test plan once before any
    other person does. Ask the user if you should create the copy (phase 8, step 5).
-8. **Automated browser tests (smoke subset and locator tests).** List the tests (the internal guide
-   has the subset, plus tests that use the find helpers and the first-text-span
-   locator, plus tests that touch changed features). Offer: (a) run the
-   smoke subset locally; or (b) show the commands, and the user runs them.
-   Run `webdriver-gizmo` with no `--config` flag — see the gotcha on this in
+8. **Automated browser tests (smoke subset locally; full test set on the pipeline
+   only).** The internal guide's `smoke` list (5 tests or fewer) is the only
+   thing to run on a developer machine — offer: (a) run it locally with
+   `webdriver-gizmo`; or (b) show the commands, and the user runs them. Do not
+   run the full test set (FRS additions, find-helper tests, tests touching
+   changed features — the internal guide explains how to find them) locally:
+   it is commonly 40-50+ tests and far too slow one browser session at a time.
+   That full set belongs in the pipeline (phase 8/10), not here. Run
+   `webdriver-gizmo` with no `--config` flag — see the gotcha on this in
    `gotchas.md` ("Build and CI") before guessing at or hunting for a config file.
 9. Fix problems with new commits on the fix branch. Record the results.
 
