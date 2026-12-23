@@ -29,13 +29,8 @@ import {
   Util,
   warn,
 } from "../../shared/util.js";
-import {
-  fetchData,
-  getColorValues,
-  getRGB,
-  PixelsPerInch,
-  stopEvent,
-} from "../display_utils.js";
+import { fetchData, getColorValues, stopEvent } from "../dom_utils.js";
+import { getRGB, PixelsPerInch } from "../display_utils.js";
 import { FloatingToolbar } from "./toolbar.js";
 import { internalOpt } from "../../shared/internal_evt.js";
 
@@ -309,10 +304,7 @@ class ImageManager {
 
   getSvgUrl(id) {
     const data = this.#cache.get(id);
-    if (!data?.isSvg) {
-      return null;
-    }
-    return data.svgUrl;
+    return !data?.isSvg ? null : data.svgUrl;
   }
 
   deleteId(id) {
@@ -367,10 +359,10 @@ class CommandManager {
   }
 
   /**
-   * @typedef {Object} addOptions
-   * @property {function} cmd
-   * @property {function} undo
-   * @property {function} [post]
+   * @typedef {object} addOptions
+   * @property {Function} cmd
+   * @property {Function} undo
+   * @property {Function} [post]
    * @property {boolean} mustExec
    * @property {number} type
    * @property {boolean} overwriteIfSameType
@@ -602,18 +594,14 @@ class KeyboardManager {
     // Codes like NumpadEnter are intentionally skipped — their event.key
     // already matches the corresponding non-numpad key.
     const match = /^(?:Key([A-Z])|(?:Digit|Numpad)(\d))$/.exec(code);
-    if (!match) {
-      return null;
-    }
-    return match[1]?.toLowerCase() ?? match[2];
+    return !match ? null : (match[1]?.toLowerCase() ?? match[2]);
   }
 
   /**
    * Execute a callback, if any, for a given keyboard event.
    * The self is used as `this` in the callback.
-   * @param {Object} self
+   * @param {object} self
    * @param {KeyboardEvent} event
-   * @returns
    */
   exec(self, event) {
     let shortcuts = this.callbacks.get(event.key);
@@ -720,10 +708,7 @@ class ColorManager {
    */
   getHexCode(name) {
     const rgb = this._colors.get(name);
-    if (!rgb) {
-      return name;
-    }
-    return Util.makeHexColor(...rgb);
+    return !rgb ? name : Util.makeHexColor(...rgb);
   }
 }
 
@@ -1000,7 +985,8 @@ class AnnotationEditorUIManager {
     enableNewAltTextWhenAddingImage,
     mlManager,
     editorUndoBar,
-    supportsPinchToZoom
+    supportsPinchToZoom,
+    keepToolbarInPage
   ) {
     const signal = (this._signal = this.#abortController.signal);
     this.#container = container;
@@ -1063,6 +1049,7 @@ class AnnotationEditorUIManager {
     this.isShiftKeyDown = false;
     this._editorUndoBar = editorUndoBar || null;
     this._supportsPinchToZoom = supportsPinchToZoom !== false;
+    this._keepToolbarInPage = keepToolbarInPage === true;
     commentManager?.setSidebarUiManager(this);
 
     if (typeof PDFJSDev !== "undefined" && PDFJSDev.test("TESTING")) {
@@ -1256,7 +1243,7 @@ class AnnotationEditorUIManager {
   /**
    * Delete a comment from an editor with undo support.
    * @param {AnnotationEditor} editor - The editor whose comment to delete.
-   * @param {Object} savedData - The comment data to save for undo.
+   * @param {object} savedData - The comment data to save for undo.
    */
   deleteComment(editor, savedData) {
     const undo = () => {
@@ -1490,7 +1477,7 @@ class AnnotationEditorUIManager {
    * So this function retrieves the data from the storage and removes
    * them from the storage in order to be able to save them later.
    * @param {string} annotationId
-   * @returns {Object|null} The data associated to the annotation or null.
+   * @returns {object | null} The data associated to the annotation or null.
    */
   getAndRemoveDataFromAnnotationStorage(annotationId) {
     if (!this.#annotationStorage) {
@@ -1999,7 +1986,7 @@ class AnnotationEditorUIManager {
   /**
    * Update the different possible states of this manager, e.g. is there
    * something to undo, redo, ...
-   * @param {Object} details
+   * @param {object} details
    */
   #dispatchUpdateStates(details) {
     const hasChanged = Object.entries(details).some(
@@ -2253,8 +2240,8 @@ class AnnotationEditorUIManager {
 
   /**
    * Update the toolbar if it's required to reflect the tool currently used.
-   * @param {Object} options
-   * @param {number} mode
+   * @param {object} options
+   * @param {number} options.mode
    * @returns {undefined}
    */
   updateToolbar(options) {
@@ -2375,7 +2362,7 @@ class AnnotationEditorUIManager {
   /**
    * Get all the editors belonging to a given page.
    * @param {number} pageIndex
-   * @yields {AnnotationEditor}
+   * @yields {AnnotationEditor} An editor on the given page.
    */
   *getEditors(pageIndex) {
     for (const editor of this.#allEditors.values()) {
@@ -2593,7 +2580,7 @@ class AnnotationEditorUIManager {
     this.#commandManager.undo();
     this.#dispatchUpdateStates({
       hasSomethingToUndo: this.#commandManager.hasSomethingToUndo(),
-      hasSomethingToRedo: true,
+      hasSomethingToRedo: this.#commandManager.hasSomethingToRedo(),
       isEmpty: this.#isEmpty(),
     });
     this._editorUndoBar?.hide();
@@ -2605,7 +2592,7 @@ class AnnotationEditorUIManager {
   redo() {
     this.#commandManager.redo();
     this.#dispatchUpdateStates({
-      hasSomethingToUndo: true,
+      hasSomethingToUndo: this.#commandManager.hasSomethingToUndo(),
       hasSomethingToRedo: this.#commandManager.hasSomethingToRedo(),
       isEmpty: this.#isEmpty(),
     });
@@ -2613,7 +2600,7 @@ class AnnotationEditorUIManager {
 
   /**
    * Add a command to execute (cmd) and another one to undo it.
-   * @param {Object} params
+   * @param {object} params
    */
   addCommands(params) {
     this.#commandManager.add(params);
@@ -2927,7 +2914,7 @@ class AnnotationEditorUIManager {
   /**
    * Is the current editor the one passed as argument?
    * @param {AnnotationEditor} editor
-   * @returns
+   * @returns {boolean}
    */
   isActive(editor) {
     return this.#activeEditor === editor;

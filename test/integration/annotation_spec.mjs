@@ -20,6 +20,8 @@ import {
   getRect,
   getSelector,
   loadAndWait,
+  waitForTextToBe,
+  waitForTooltipToBe,
 } from "./test_utils.mjs";
 
 describe("Annotation highlight", () => {
@@ -273,10 +275,7 @@ describe("Link annotations with internal destinations", () => {
           const pageOneSelector = ".page[data-page-number='1']";
           const linkSelector = `${pageOneSelector} #pdfjs_internal_id_42R`;
           await page.waitForSelector(linkSelector);
-          const linkTitle = await page.$eval(linkSelector, el => el.title);
-          expect(linkTitle)
-            .withContext(`In ${browserName}`)
-            .toEqual("Go to the last page");
+          await waitForTooltipToBe(page, linkSelector, "Go to the last page");
           await page.click(linkSelector);
           const pageSixTextLayerSelector =
             ".page[data-page-number='6'] .textLayer";
@@ -523,6 +522,77 @@ describe("ResetForm action", () => {
     });
   });
 
+  describe("resetform_parent.pdf", () => {
+    let pages;
+
+    beforeEach(async () => {
+      pages = await loadAndWait(
+        "resetform_parent.pdf",
+        getAnnotationSelector("13R")
+      );
+    });
+
+    afterEach(async () => {
+      await closePages(pages);
+    });
+
+    async function fillAll(page) {
+      for (const id of ["7R", "9R", "12R"]) {
+        await page.type(getSelector(id), "hello");
+      }
+    }
+
+    async function getValues(page) {
+      const values = [];
+      for (const id of ["7R", "9R", "12R"]) {
+        values.push(await page.$eval(getSelector(id), el => el.value));
+      }
+      return values;
+    }
+
+    it("must reset the kids of a field referenced in Fields", async () => {
+      await Promise.all(
+        pages.map(async ([browserName, page]) => {
+          await fillAll(page);
+          await page.click(getAnnotationSelector("13R"));
+          await page.waitForFunction(`${getQuerySelector("7R")}.value === ""`);
+
+          expect(await getValues(page))
+            .withContext(`In ${browserName}`)
+            .toEqual(["", "hello", "hello"]);
+        })
+      );
+    });
+
+    it("must not reset the kids of an excluded field", async () => {
+      await Promise.all(
+        pages.map(async ([browserName, page]) => {
+          await fillAll(page);
+          await page.click(getAnnotationSelector("14R"));
+          await page.waitForFunction(`${getQuerySelector("9R")}.value === ""`);
+
+          expect(await getValues(page))
+            .withContext(`In ${browserName}`)
+            .toEqual(["hello", "", ""]);
+        })
+      );
+    });
+
+    it("must reset the descendants of a non-terminal field name", async () => {
+      await Promise.all(
+        pages.map(async ([browserName, page]) => {
+          await fillAll(page);
+          await page.click(getAnnotationSelector("15R"));
+          await page.waitForFunction(`${getQuerySelector("12R")}.value === ""`);
+
+          expect(await getValues(page))
+            .withContext(`In ${browserName}`)
+            .toEqual(["hello", "hello", ""]);
+        })
+      );
+    });
+  });
+
   describe("FreeText widget", () => {
     describe("issue14438.pdf", () => {
       let pages;
@@ -760,11 +830,11 @@ describe("ResetForm action", () => {
       it("must check that the text under a highlight annotation exist in the DOM", async () => {
         await Promise.all(
           pages.map(async ([browserName, page]) => {
-            const text = await page.$eval(
+            await waitForTextToBe(
+              page,
               `${getAnnotationSelector("56R")} mark`,
-              el => el.textContent
+              "Languages"
             );
-            expect(text).withContext(`In ${browserName}`).toEqual("Languages");
           })
         );
       });
@@ -772,11 +842,11 @@ describe("ResetForm action", () => {
       it("must check that the text under an underline annotation exist in the DOM", async () => {
         await Promise.all(
           pages.map(async ([browserName, page]) => {
-            const text = await page.$eval(
+            await waitForTextToBe(
+              page,
               `${getAnnotationSelector("58R")} u`,
-              el => el.textContent
+              "machine"
             );
-            expect(text).withContext(`In ${browserName}`).toEqual("machine");
           })
         );
       });
@@ -784,13 +854,12 @@ describe("ResetForm action", () => {
       it("must check that the text under a squiggly annotation exist in the DOM", async () => {
         await Promise.all(
           pages.map(async ([browserName, page]) => {
-            const text = await page.$eval(
+            await waitForTextToBe(
+              page,
               `${getAnnotationSelector("60R")} u`,
-              el => el.textContent
+              `paths through nested loops. We have implemented
+a dynamic compiler for JavaScript based on our`
             );
-            expect(text).withContext(`In ${browserName}`)
-              .toEqual(`paths through nested loops. We have implemented
-a dynamic compiler for JavaScript based on our`);
           })
         );
       });
@@ -798,13 +867,11 @@ a dynamic compiler for JavaScript based on our`);
       it("must check that the text under a strikeout annotation exist in the DOM", async () => {
         await Promise.all(
           pages.map(async ([browserName, page]) => {
-            const text = await page.$eval(
+            await waitForTextToBe(
+              page,
               `${getAnnotationSelector("65R")} s`,
-              el => el.textContent
+              "Experimentation,"
             );
-            expect(text)
-              .withContext(`In ${browserName}`)
-              .toEqual("Experimentation,");
           })
         );
       });

@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-import { noContextMenu, stopEvent } from "../display_utils.js";
+import { noContextMenu, stopEvent } from "../dom_utils.js";
 
 class EditorToolbar {
   #toolbar = null;
@@ -193,6 +193,9 @@ class EditorToolbar {
   async addEditSignatureButton(signatureManager) {
     const button = (this.#signatureDescriptionButton =
       await signatureManager.renderEditButton(this.#editor));
+    if (!button) {
+      return;
+    }
     this.#addListenersToElement(button);
     this.#buttons.append(button, this.#divider);
   }

@@ -65,10 +65,7 @@ class FileSpec {
 
   get description() {
     const desc = this.root?.get("Desc");
-    if (desc && typeof desc === "string") {
-      return stringToPDFString(desc);
-    }
-    return "";
+    return desc && typeof desc === "string" ? stringToPDFString(desc) : "";
   }
 
   get serializable() {
@@ -85,7 +82,6 @@ class FileSpec {
    *
    * Search order follows the PDF platform keys: `UF`, `F`, `Unix`, `Mac`,
    * `DOS`.
-   *
    * @param {Dict | null | undefined} dict
    *   Dictionary.
    * @param {boolean} [raw]
@@ -107,7 +103,6 @@ class FileSpec {
 
   /**
    * Whether a file specification carries an embedded file we can read.
-   *
    * @param {Dict} fileSpecDict
    * @returns {boolean}
    */
@@ -117,7 +112,6 @@ class FileSpec {
 
   /**
    * Read attachment bytes from a file-spec dictionary.
-   *
    * @param {Dict | null | undefined} dict
    *   File-spec dictionary containing an `EF` entry.
    * @returns {CatalogAttachmentContent}
@@ -141,7 +135,6 @@ class FileSpec {
 
   /**
    * Read the bytes of an embedded-file stream.
-   *
    * @param {BaseStream} stream
    *   Embedded-file stream.
    * @returns {CatalogAttachmentContent}

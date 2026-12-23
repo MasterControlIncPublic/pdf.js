@@ -22,7 +22,7 @@ import { shadow } from "../shared/util.js";
 const XMLParserErrorCode = {
   NoError: 0,
   EndOfDocument: -1,
-  UnterminatedCdat: -2,
+  UnterminatedCdata: -2,
   UnterminatedXmlDeclaration: -3,
   UnterminatedDoctypeDeclaration: -4,
   UnterminatedComment: -5,
@@ -213,7 +213,7 @@ class XMLParserBase {
             } else if (s.substring(j + 1, j + 8) === "[CDATA[") {
               q = s.indexOf("]]>", j + 8);
               if (q < 0) {
-                this.onError(XMLParserErrorCode.UnterminatedCdat);
+                this.onError(XMLParserErrorCode.UnterminatedCdata);
                 return;
               }
               this.onCdata(s.substring(j + 8, q));
@@ -318,10 +318,7 @@ class SimpleDOMNode {
       return undefined;
     }
     const index = childNodes.indexOf(this);
-    if (index === -1) {
-      return undefined;
-    }
-    return childNodes[index + 1];
+    return index === -1 ? undefined : childNodes[index + 1];
   }
 
   get textContent() {
@@ -342,7 +339,6 @@ class SimpleDOMNode {
    * Search a node in the tree with the given path
    * foo.bar[nnn], i.e. find the nnn-th node named
    * bar under a node named foo.
-   *
    * @param {Array} paths - an array of objects as
    * returned by {parseXFAPath}.
    * @param {number} pos - the current position in

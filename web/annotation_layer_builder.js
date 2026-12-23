@@ -39,7 +39,7 @@ import { internalOpt } from "./internal_evt.js";
 import { PresentationModeState } from "./ui_utils.js";
 
 /**
- * @typedef {Object} AnnotationLayerBuilderOptions
+ * @typedef {object} AnnotationLayerBuilderOptions
  * @property {PDFPageProxy} pdfPage
  * @property {AnnotationStorage} [annotationStorage]
  * @property {string} [imageResourcesPath] - Path for image resources, mainly
@@ -50,17 +50,17 @@ import { PresentationModeState } from "./ui_utils.js";
  * @property {boolean} [enableComment]
  * @property {boolean} [enableScripting]
  * @property {Promise<boolean>} [hasJSActionsPromise]
- * @property {Promise<Object<string, Array<Object>> | null>}
+ * @property {Promise<Record<string, Array<object>> | null>}
  *   [fieldObjectsPromise]
  * @property {Map<string, HTMLCanvasElement>} [annotationCanvasMap]
  * @property {TextAccessibilityManager} [accessibilityManager]
  * @property {AnnotationEditorUIManager} [annotationEditorUIManager]
- * @property {function} [onAppend]
+ * @property {Function} [onAppend]
  * @property {CommentManager} [commentManager]
  */
 
 /**
- * @typedef {Object} AnnotationLayerBuilderRenderOptions
+ * @typedef {object} AnnotationLayerBuilderRenderOptions
  * @property {PageViewport} viewport
  * @property {string} [intent] - The default value is "display".
  * @property {StructTreeLayerBuilder} [structTreeLayer]
@@ -162,7 +162,19 @@ class AnnotationLayerBuilder {
     const div = (this.div = document.createElement("div"));
     div.className = "annotationLayer";
     this.#onAppend?.(div);
-    this.#initAnnotationLayer(viewport, structTreeLayer);
+
+    this.annotationLayer = new AnnotationLayer({
+      div,
+      accessibilityManager: this._accessibilityManager,
+      annotationCanvasMap: this._annotationCanvasMap,
+      annotationEditorUIManager: this._annotationEditorUIManager,
+      annotationStorage: this.annotationStorage,
+      page: this.pdfPage,
+      viewport: viewport.clone({ dontFlip: true }),
+      structTreeLayer,
+      commentManager: this.#commentManager,
+      linkService: this.linkService,
+    });
 
     if (annotations.length === 0) {
       this.#annotations = annotations;
@@ -176,6 +188,11 @@ class AnnotationLayerBuilder {
       renderForms: this.renderForms,
       downloadManager: this.downloadManager,
       enableComment: this.enableComment,
+      // Disable editor conversion for existing annotations in GeckoView.
+      enableAnnotationEditing:
+        typeof PDFJSDev === "undefined"
+          ? !window.isGECKOVIEW
+          : !PDFJSDev.test("GECKOVIEW"),
       enableScripting: this.enableScripting,
       hasJSActions,
       fieldObjects,
@@ -202,21 +219,6 @@ class AnnotationLayerBuilder {
     }
   }
 
-  #initAnnotationLayer(viewport, structTreeLayer) {
-    this.annotationLayer = new AnnotationLayer({
-      div: this.div,
-      accessibilityManager: this._accessibilityManager,
-      annotationCanvasMap: this._annotationCanvasMap,
-      annotationEditorUIManager: this._annotationEditorUIManager,
-      annotationStorage: this.annotationStorage,
-      page: this.pdfPage,
-      viewport: viewport.clone({ dontFlip: true }),
-      structTreeLayer,
-      commentManager: this.#commentManager,
-      linkService: this.linkService,
-    });
-  }
-
   cancel() {
     this._cancelled = true;
 
@@ -241,7 +243,7 @@ class AnnotationLayerBuilder {
   }
 
   /**
-   * @param {Array<Object>} inferredLinks
+   * @param {Array<object>} inferredLinks
    * @returns {Promise<void>} A promise that is resolved when the inferred links
    *   are added to the annotation layer.
    */
@@ -256,15 +258,25 @@ class AnnotationLayerBuilder {
     }
     this.#linksInjected = true;
 
-    const newLinks = this.#annotations.length
-      ? this.#checkInferredLinks(inferredLinks)
-      : inferredLinks;
-
-    if (!newLinks.length) {
+    if (!inferredLinks.length) {
       return;
     }
+    let newLinks;
 
+    if (this.#annotations.length) {
+      newLinks = this.#checkInferredLinks(inferredLinks);
+
+      if (!newLinks.length) {
+        return; // All inferred links overlap existing annotations.
+      }
+    } else {
+      newLinks = inferredLinks;
+    }
     await this.annotationLayer.addLinkAnnotations(newLinks);
+  }
+
+  get linksInjected() {
+    return this.#linksInjected;
   }
 
   #updatePresentationModeState(state) {

@@ -59,9 +59,8 @@ describe("annotation", function () {
       this.pdfDocument = {
         catalog: {
           baseUrl: params.docBaseUrl || null,
-          getAttachmentIdForAnnotation(ref) {
-            return `attachmentRef:${ref.toString()}`;
-          },
+          getAttachmentIdForAnnotation: ref =>
+            `attachmentRef:${ref.toString()}`,
         },
       };
       this.evaluatorOptions = {
@@ -491,6 +490,36 @@ describe("annotation", function () {
       annotation.setColor([0.4, 0.6]);
 
       expect(annotation.color).toEqual(new Uint8ClampedArray([0, 0, 0]));
+    });
+
+    it("should not use its own canvas when it has a non-finite dimension", async function () {
+      const annotationRef = Ref.get(819, 0);
+      const annotationDict = new Dict();
+      annotationDict.set("Type", Name.get("Annot"));
+      annotationDict.set("Subtype", Name.get("Square"));
+      annotationDict.set("F", AnnotationFlag.NOROTATE);
+      annotationDict.set("Rect", [0, 0, Infinity, 20]);
+
+      const xref = new XRefMock([{ ref: annotationRef, data: annotationDict }]);
+      partialEvaluator.xref = xref;
+
+      const annotation = await AnnotationFactory.create(
+        xref,
+        annotationRef,
+        annotationGlobalsMock,
+        idFactoryMock
+      );
+      expect(annotation.data.hasOwnCanvas).toBeTrue();
+
+      const { opList, separateCanvas } = await annotation.getOperatorList(
+        partialEvaluator,
+        new WorkerTask("test display"),
+        RenderingIntentFlag.DISPLAY,
+        new Map()
+      );
+      expect(opList.length).toEqual(0);
+      expect(separateCanvas).toBeFalse();
+      expect(annotation.data.hasOwnCanvas).toBeFalse();
     });
   });
 
@@ -1658,6 +1687,46 @@ describe("annotation", function () {
       expect(data.multiLine).toBeTrue();
     });
 
+    it("should inherit text alignment from acroform", async function () {
+      const annotationGlobals =
+        await AnnotationFactory.createGlobals(pdfManagerMock);
+      annotationGlobals.acroForm = new Dict();
+      annotationGlobals.acroForm.set("Q", 2);
+
+      const textWidgetRef = Ref.get(84, 0);
+      const xref = new XRefMock([{ ref: textWidgetRef, data: textWidgetDict }]);
+
+      const { data } = await AnnotationFactory.create(
+        xref,
+        textWidgetRef,
+        annotationGlobals,
+        idFactoryMock
+      );
+      expect(data.annotationType).toEqual(AnnotationType.WIDGET);
+      expect(data.textAlignment).toEqual(2);
+    });
+
+    it("should not inherit text alignment from acroform if field has its own", async function () {
+      const annotationGlobals =
+        await AnnotationFactory.createGlobals(pdfManagerMock);
+      annotationGlobals.acroForm = new Dict();
+      annotationGlobals.acroForm.set("Q", 2);
+
+      textWidgetDict.set("Q", 0);
+
+      const textWidgetRef = Ref.get(84, 0);
+      const xref = new XRefMock([{ ref: textWidgetRef, data: textWidgetDict }]);
+
+      const { data } = await AnnotationFactory.create(
+        xref,
+        textWidgetRef,
+        annotationGlobals,
+        idFactoryMock
+      );
+      expect(data.annotationType).toEqual(AnnotationType.WIDGET);
+      expect(data.textAlignment).toEqual(0);
+    });
+
     it("should reject comb fields without a maximum length", async function () {
       textWidgetDict.set("Ff", AnnotationFieldFlag.COMB);
 
@@ -1765,6 +1834,37 @@ describe("annotation", function () {
       expect(appearance).toEqual(
         "/Tx BMC q BT /Helv 5 Tf 1 0 0 1 0 0 Tm" +
           " 2 3.72 Td (test\\\\print) Tj ET Q EMC"
+      );
+    });
+
+    it("should render fixed-size text in a narrow field for printing", async function () {
+      textWidgetDict.set("Rect", [0, 0, 4, 10]);
+
+      const textWidgetRef = Ref.get(271, 0);
+      const xref = new XRefMock([
+        { ref: textWidgetRef, data: textWidgetDict },
+        helvRefObj,
+      ]);
+      const task = new WorkerTask("test print");
+      partialEvaluator.xref = xref;
+
+      const annotation = await AnnotationFactory.create(
+        xref,
+        textWidgetRef,
+        annotationGlobalsMock,
+        idFactoryMock
+      );
+      const annotationStorage = new Map();
+      annotationStorage.set(annotation.data.id, { value: "i" });
+
+      const appearance = await annotation._getAppearance(
+        partialEvaluator,
+        task,
+        RenderingIntentFlag.PRINT,
+        annotationStorage
+      );
+      expect(appearance).toEqual(
+        "/Tx BMC q BT /Helv 5 Tf 1 0 0 1 0 0 Tm 2 3.72 Td (i) Tj ET Q EMC"
       );
     });
 
@@ -1996,6 +2096,40 @@ describe("annotation", function () {
       );
     });
 
+    it("should not wrap a multiline text which fits with half the padding (bug 2065923)", async function () {
+      textWidgetDict.set("Ff", AnnotationFieldFlag.MULTILINE);
+      textWidgetDict.set("DA", "/Helv 9 Tf");
+      textWidgetDict.set("Rect", [0, 0, 48, 12.25]);
+
+      const textWidgetRef = Ref.get(271, 0);
+      const xref = new XRefMock([
+        { ref: textWidgetRef, data: textWidgetDict },
+        helvRefObj,
+      ]);
+      const task = new WorkerTask("test print");
+      partialEvaluator.xref = xref;
+
+      const annotation = await AnnotationFactory.create(
+        xref,
+        textWidgetRef,
+        annotationGlobalsMock,
+        idFactoryMock
+      );
+      const annotationStorage = new Map();
+      annotationStorage.set(annotation.data.id, { value: "23.08.2026" });
+
+      const appearance = await annotation._getAppearance(
+        partialEvaluator,
+        task,
+        RenderingIntentFlag.PRINT,
+        annotationStorage
+      );
+      expect(appearance).toEqual(
+        "/Tx BMC q BT /Helv 9 Tf 1 0 0 1 0 12.25 Tm " +
+          "1 -8.59 Td (23.08.2026) Tj ET Q EMC"
+      );
+    });
+
     it("should render multiline text in Japanese for printing", async function () {
       textWidgetDict.set("Ff", AnnotationFieldFlag.MULTILINE);
       textWidgetDict.get("DR").get("Font").set("Goth", gothRefObj.ref);
@@ -2094,6 +2228,230 @@ describe("annotation", function () {
       );
 
       expect(appearance).toEqual(expectedAppearance);
+    });
+
+    it("should render multiline auto-sized text in a narrow field for printing", async function () {
+      textWidgetDict.set("Ff", AnnotationFieldFlag.MULTILINE);
+      textWidgetDict.set("DA", "/Helv 0 Tf");
+      textWidgetDict.set("Rect", [0, 0, 5, 20]);
+
+      const textWidgetRef = Ref.get(271, 0);
+      const xref = new XRefMock([
+        { ref: textWidgetRef, data: textWidgetDict },
+        helvRefObj,
+      ]);
+      const task = new WorkerTask("test print");
+      partialEvaluator.xref = xref;
+
+      const annotation = await AnnotationFactory.create(
+        xref,
+        textWidgetRef,
+        annotationGlobalsMock,
+        idFactoryMock
+      );
+      const annotationStorage = new Map();
+      annotationStorage.set(annotation.data.id, { value: "AAAAAAAAAA" });
+
+      const appearance = await annotation._getAppearance(
+        partialEvaluator,
+        task,
+        RenderingIntentFlag.PRINT,
+        annotationStorage
+      );
+      expect(appearance).toEqual(
+        "/Tx BMC q BT /Helv 1.48 Tf 0 g 1 0 0 1 0 20 Tm " +
+          "2 -2.48 Td (A) Tj\n" +
+          "0 -2 Td (A) Tj\n".repeat(8) +
+          "0 -2 Td (A) Tj ET Q EMC"
+      );
+    });
+
+    it("should render long multiline auto-sized text in a narrow field (bug 2069428)", async function () {
+      textWidgetDict.set("Ff", AnnotationFieldFlag.MULTILINE);
+      textWidgetDict.set("DA", "/Helv 0 Tf");
+      textWidgetDict.set("Rect", [0, 0, 5, 75000]);
+
+      const textWidgetRef = Ref.get(271, 0);
+      const xref = new XRefMock([
+        { ref: textWidgetRef, data: textWidgetDict },
+        helvRefObj,
+      ]);
+      const task = new WorkerTask("test print");
+      partialEvaluator.xref = xref;
+
+      const annotation = await AnnotationFactory.create(
+        xref,
+        textWidgetRef,
+        annotationGlobalsMock,
+        idFactoryMock
+      );
+      const annotationStorage = new Map();
+      annotationStorage.set(annotation.data.id, { value: "A".repeat(50000) });
+
+      const appearance = await annotation._getAppearance(
+        partialEvaluator,
+        task,
+        RenderingIntentFlag.PRINT,
+        annotationStorage
+      );
+      const lines = appearance.split("\n");
+      expect(lines.length).toEqual(50000);
+      expect(lines[0]).toEqual(
+        "/Tx BMC q BT /Helv 1.49 Tf 0 g 1 0 0 1 0 75000 Tm 2 -2.5 Td (A) Tj"
+      );
+      expect(lines[1]).toEqual("0 -2.02 Td (A) Tj");
+      expect(lines.at(-1)).toEqual("0 -2.02 Td (A) Tj ET Q EMC");
+    });
+
+    it("should not render text in a field which is too small (bug 2069428)", async function () {
+      textWidgetDict.set("Ff", AnnotationFieldFlag.MULTILINE);
+      textWidgetDict.set("DA", "/Helv 0 Tf");
+
+      for (const rect of [
+        [0, 0, 0, 75000],
+        [0, 0, 4, 100],
+        [0, 0, 200, 1],
+      ]) {
+        textWidgetDict.set("Rect", rect);
+
+        const textWidgetRef = Ref.get(271, 0);
+        const xref = new XRefMock([
+          { ref: textWidgetRef, data: textWidgetDict },
+          helvRefObj,
+        ]);
+        const task = new WorkerTask("test print");
+        partialEvaluator.xref = xref;
+
+        const annotation = await AnnotationFactory.create(
+          xref,
+          textWidgetRef,
+          annotationGlobalsMock,
+          idFactoryMock
+        );
+        const annotationStorage = new Map();
+        annotationStorage.set(annotation.data.id, {
+          value: "A".repeat(50000),
+        });
+
+        const appearance = await annotation._getAppearance(
+          partialEvaluator,
+          task,
+          RenderingIntentFlag.PRINT,
+          annotationStorage
+        );
+        expect(appearance).toEqual("/Tx BMC q Q EMC");
+      }
+    });
+
+    it("should render the background of a small field without a default appearance", async function () {
+      textWidgetDict.delete("DA");
+      textWidgetDict.set("Rect", [0, 0, 4, 10]);
+      const mk = new Dict();
+      mk.set("BG", [1, 0, 0]);
+      textWidgetDict.set("MK", mk);
+
+      const textWidgetRef = Ref.get(271, 0);
+      const xref = new XRefMock([
+        { ref: textWidgetRef, data: textWidgetDict },
+        helvRefObj,
+      ]);
+      const task = new WorkerTask("test print");
+      partialEvaluator.xref = xref;
+
+      const annotation = await AnnotationFactory.create(
+        xref,
+        textWidgetRef,
+        annotationGlobalsMock,
+        idFactoryMock
+      );
+      const annotationStorage = new Map();
+      annotationStorage.set(annotation.data.id, { value: "test" });
+
+      const { opList } = await annotation.getOperatorList(
+        partialEvaluator,
+        task,
+        RenderingIntentFlag.PRINT,
+        annotationStorage
+      );
+      expect(opList.fnArray).toContain(OPS.setFillRGBColor);
+      expect(opList.argsArray).toContain(["#ff0000"]);
+    });
+
+    it("should not use its own canvas when the field has a zero dimension (bug 2069428)", async function () {
+      textWidgetDict.set(
+        "Ff",
+        AnnotationFieldFlag.MULTILINE | AnnotationFieldFlag.READONLY
+      );
+      textWidgetDict.set("DA", "/Helv 0 Tf");
+      textWidgetDict.set("Rect", [0, 0, 0, 75000]);
+
+      const textWidgetRef = Ref.get(271, 0);
+      const xref = new XRefMock([
+        { ref: textWidgetRef, data: textWidgetDict },
+        helvRefObj,
+      ]);
+      const task = new WorkerTask("test display");
+      partialEvaluator.xref = xref;
+
+      const annotation = await AnnotationFactory.create(
+        xref,
+        textWidgetRef,
+        annotationGlobalsMock,
+        idFactoryMock
+      );
+      expect(annotation.data.hasOwnCanvas).toBeTrue();
+
+      const annotationStorage = new Map();
+      annotationStorage.set(annotation.data.id, {
+        value: "A".repeat(50000),
+      });
+
+      const { opList, separateCanvas } = await annotation.getOperatorList(
+        partialEvaluator,
+        task,
+        RenderingIntentFlag.DISPLAY,
+        annotationStorage
+      );
+      expect(opList.length).toEqual(0);
+      expect(separateCanvas).toBeFalse();
+      expect(annotation.data.hasOwnCanvas).toBeFalse();
+    });
+
+    it("should not use its own canvas when the field has a non-finite dimension", async function () {
+      textWidgetDict.set("Ff", AnnotationFieldFlag.READONLY);
+
+      for (const width of [Infinity, NaN]) {
+        textWidgetDict.set("Rect", [0, 0, width, 75]);
+
+        const textWidgetRef = Ref.get(271, 0);
+        const xref = new XRefMock([
+          { ref: textWidgetRef, data: textWidgetDict },
+          helvRefObj,
+        ]);
+        const task = new WorkerTask("test display");
+        partialEvaluator.xref = xref;
+
+        const annotation = await AnnotationFactory.create(
+          xref,
+          textWidgetRef,
+          annotationGlobalsMock,
+          idFactoryMock
+        );
+        expect(annotation.data.hasOwnCanvas).toBeTrue();
+
+        const annotationStorage = new Map();
+        annotationStorage.set(annotation.data.id, { value: "A" });
+
+        const { opList, separateCanvas } = await annotation.getOperatorList(
+          partialEvaluator,
+          task,
+          RenderingIntentFlag.DISPLAY,
+          annotationStorage
+        );
+        expect(opList.length).toEqual(0);
+        expect(separateCanvas).toBeFalse();
+        expect(annotation.data.hasOwnCanvas).toBeFalse();
+      }
     });
 
     it("should render comb for printing", async function () {
@@ -2787,6 +3145,190 @@ describe("annotation", function () {
       expect(id).toEqual("124R");
       expect(isUsingOwnCanvas).toBeTrue();
       expect(canvasName).toEqual("checked");
+    });
+
+    describe("constructed appearances", function () {
+      const buttonWidgetRef = Ref.get(124, 0);
+      let xref, task, evaluator, annotationGlobals, mkDict;
+
+      beforeEach(function () {
+        mkDict = new Dict();
+        buttonWidgetDict.set("Rect", [0, 0, 20, 20]);
+        buttonWidgetDict.set("V", Name.get("Checked"));
+        buttonWidgetDict.set("MK", mkDict);
+        xref = new XRefMock([{ ref: buttonWidgetRef, data: buttonWidgetDict }]);
+        task = new WorkerTask("test constructed button appearances");
+        evaluator = partialEvaluator.clone({ ignoreErrors: true });
+        evaluator.xref = xref;
+        annotationGlobals = { ...annotationGlobalsMock, acroForm: new Dict() };
+        annotationGlobals.acroForm.set("NeedAppearances", true);
+      });
+
+      function createButton(globals = annotationGlobals, buttonXref = xref) {
+        return AnnotationFactory.create(
+          buttonXref,
+          buttonWidgetRef,
+          globals,
+          idFactoryMock
+        );
+      }
+
+      function setAppearances(checked = "", unchecked = "") {
+        const normal = new Dict();
+        for (const [state, content] of [
+          ["Checked", checked],
+          ["Off", unchecked],
+        ]) {
+          const dict = new Dict();
+          dict.set("BBox", [0, 0, 8, 8]);
+          normal.set(state, new StringStream(content, dict));
+        }
+        const ap = new Dict();
+        ap.set("N", normal);
+        buttonWidgetDict.set("AP", ap);
+      }
+
+      async function getOpList(annotation, value) {
+        const storage = new Map();
+        if (value !== undefined) {
+          storage.set(annotation.data.id, { value });
+        }
+        const { opList } = await annotation.getOperatorList(
+          evaluator,
+          task,
+          RenderingIntentFlag.PRINT,
+          storage
+        );
+        return opList;
+      }
+
+      function getMarks(opList) {
+        const glyphs =
+          opList.argsArray[opList.fnArray.indexOf(OPS.showText)][0];
+        return glyphs.map(g => g.unicode);
+      }
+
+      it("should use the /MK /CA mark for checkboxes without an /AP", async function () {
+        mkDict.set("CA", "8");
+        const annotation = await createButton(annotationGlobalsMock);
+        expect(getMarks(await getOpList(annotation))).toEqual(["8"]);
+      });
+
+      it("should construct the appearances when NeedAppearances is set (bug 2084610)", async function () {
+        // The existing streams draw #1a334c (checked) and #4c331a (unchecked).
+        setAppearances("0.1 0.2 0.3 rg", "0.3 0.2 0.1 rg");
+        mkDict.set("CA", "H");
+        mkDict.set("BG", [1, 1, 0]);
+        buttonWidgetDict.set("DA", "/ZaDb 0 Tf 1 0 0 rg");
+        buttonWidgetDict.set("AS", Name.get("Checked"));
+
+        for (const flags of [0, AnnotationFieldFlag.RADIO]) {
+          buttonWidgetDict.set("Ff", flags);
+          const annotation = await createButton();
+          const opList = await getOpList(annotation);
+          expect(opList.argsArray).not.toContain(["#1a334c"]);
+          // /MK /BG supplies the background; /DA supplies the mark color.
+          expect(opList.argsArray).toContain(["#ffff00"]);
+          expect(opList.argsArray).toContain(["#ff0000"]);
+          expect(getMarks(opList)).toEqual(["H"]);
+
+          const uncheckedOpList = await getOpList(annotation, false);
+          expect(uncheckedOpList.argsArray).not.toContain(["#4c331a"]);
+          expect(uncheckedOpList.argsArray).toContain(["#ffff00"]);
+          expect(uncheckedOpList.fnArray).not.toContain(OPS.showText);
+        }
+
+        // Keep the existing appearance without /NeedAppearances.
+        const annotation = await createButton(annotationGlobalsMock);
+        const opList = await getOpList(annotation);
+        expect(opList.fnArray).not.toContain(OPS.showText);
+        expect(opList.argsArray).toContain(["#1a334c"]);
+      });
+
+      it("should not draw a zero width border in a constructed appearance", async function () {
+        mkDict.set("BC", [1, 0, 0]);
+
+        // /MK /BC without border entries still draws a border.
+        const defaultOpList = await getOpList(
+          await createButton(annotationGlobalsMock)
+        );
+        expect(defaultOpList.argsArray).toContain(["#ff0000"]);
+
+        const bsDict = new Dict();
+        bsDict.set("W", 0);
+        buttonWidgetDict.set("BS", bsDict);
+        const opList = await getOpList(
+          await createButton(annotationGlobalsMock)
+        );
+        expect(opList.argsArray).not.toContain(["#ff0000"]);
+        // Only the border is dropped: the appearance is still built.
+        expect(opList.fnArray).toContain(OPS.showText);
+      });
+
+      it("should construct round radio buttons with the circle style", async function () {
+        setAppearances();
+        mkDict.set("BG", [0, 0, 1]);
+        buttonWidgetDict.set("Ff", AnnotationFieldFlag.RADIO);
+
+        // Argument counts indexed by DrawOPS.
+        const ARGS_COUNT = [2, 2, 6, 4, 0];
+        const getBackgroundPathOps = opList => {
+          const index = opList.fnArray.indexOf(OPS.constructPath);
+          const [[path]] = opList.argsArray[index].slice(1);
+          const ops = [];
+          for (let i = 0; i < path.length; i += 1 + ARGS_COUNT[path[i]]) {
+            ops.push(path[i]);
+          }
+          return ops;
+        };
+
+        // Both states have a round background for the default disc mark.
+        const annotation = await createButton();
+        for (const value of [true, false]) {
+          expect(
+            getBackgroundPathOps(await getOpList(annotation, value))
+          ).toContain(DrawOPS.curveTo);
+        }
+        mkDict.set("CA", "H");
+        const starAnnotation = await createButton();
+        for (const value of [true, false]) {
+          expect(
+            getBackgroundPathOps(await getOpList(starAnnotation, value))
+          ).not.toContain(DrawOPS.curveTo);
+        }
+      });
+
+      it("should keep the /MK /CA mark when saving and reloading checkboxes", async function () {
+        const normal = new Dict();
+        normal.set("Checked", Ref.get(314, 0));
+        normal.set("Off", Ref.get(271, 0));
+        const ap = new Dict();
+        ap.set("N", normal);
+        buttonWidgetDict.set("AP", ap);
+        buttonWidgetDict.set("V", Name.get("Off"));
+        mkDict.set("CA", "H");
+        mkDict.set("BG", [1]);
+
+        const annotation = await createButton();
+        const changes = new RefMap();
+        await annotation.save(
+          evaluator,
+          task,
+          new Map([[annotation.data.id, { value: true }]]),
+          changes
+        );
+        const [{ data }] = await writeChanges(changes, xref);
+        expect(data).toContain("/MK << /CA (H) /BG [1 1 1]>>");
+
+        const savedXref = new XRefMock([
+          { ref: buttonWidgetRef, data: changes.get(buttonWidgetRef).data },
+        ]);
+        const savedAnnotation = await createButton(
+          annotationGlobals,
+          savedXref
+        );
+        expect(getMarks(await getOpList(savedAnnotation))).toEqual(["H"]);
+      });
     });
 
     it("should render checkboxes for printing", async function () {
@@ -4731,6 +5273,105 @@ describe("annotation", function () {
       expect(data.richMedia.contentType).toEqual("video/webm");
     });
 
+    it("should reject an embedded-file MIME subtype with an invalid character", async function () {
+      const assetRef = Ref.get(180, 0);
+      const assetDict = createAssetDict("movie.bin", "video/\x01");
+
+      const instanceDict = new Dict();
+      instanceDict.set("Subtype", Name.get("Video"));
+      instanceDict.set("Asset", assetRef);
+
+      const configDict = new Dict();
+      configDict.set("Instances", [instanceDict]);
+
+      const contentDict = new Dict();
+      contentDict.set("Configurations", [configDict]);
+
+      const annotation = createAnnotation(contentDict, 181);
+      const xref = new XRefMock([
+        { ref: assetRef, data: assetDict },
+        annotation,
+      ]);
+      assetDict.assignXref(xref);
+
+      const { data } = await AnnotationFactory.create(
+        xref,
+        annotation.ref,
+        annotationGlobalsMock,
+        idFactoryMock
+      );
+      expect(data.annotationType).toEqual(AnnotationType.RICHMEDIA);
+      expect(data.noHTML).toBeTrue();
+      expect(data.richMedia).toBeUndefined();
+    });
+
+    it("should reject an embedded-file MIME subtype with trailing garbage", async function () {
+      const assetRef = Ref.get(182, 0);
+      const assetDict = createAssetDict("movie.bin", "video/mp4 (unsupported)");
+
+      const instanceDict = new Dict();
+      instanceDict.set("Subtype", Name.get("Video"));
+      instanceDict.set("Asset", assetRef);
+
+      const configDict = new Dict();
+      configDict.set("Instances", [instanceDict]);
+
+      const contentDict = new Dict();
+      contentDict.set("Configurations", [configDict]);
+
+      const annotation = createAnnotation(contentDict, 183);
+      const xref = new XRefMock([
+        { ref: assetRef, data: assetDict },
+        annotation,
+      ]);
+      assetDict.assignXref(xref);
+
+      const { data } = await AnnotationFactory.create(
+        xref,
+        annotation.ref,
+        annotationGlobalsMock,
+        idFactoryMock
+      );
+      expect(data.annotationType).toEqual(AnnotationType.RICHMEDIA);
+      expect(data.noHTML).toBeTrue();
+      expect(data.richMedia).toBeUndefined();
+    });
+
+    it("should reject an overlong embedded-file MIME subtype", async function () {
+      const assetRef = Ref.get(184, 0);
+      const assetDict = createAssetDict(
+        "movie.bin",
+        `video/${"a".repeat(128)}`
+      );
+
+      const instanceDict = new Dict();
+      instanceDict.set("Subtype", Name.get("Video"));
+      instanceDict.set("Asset", assetRef);
+
+      const configDict = new Dict();
+      configDict.set("Instances", [instanceDict]);
+
+      const contentDict = new Dict();
+      contentDict.set("Configurations", [configDict]);
+
+      const annotation = createAnnotation(contentDict, 185);
+      const xref = new XRefMock([
+        { ref: assetRef, data: assetDict },
+        annotation,
+      ]);
+      assetDict.assignXref(xref);
+
+      const { data } = await AnnotationFactory.create(
+        xref,
+        annotation.ref,
+        annotationGlobalsMock,
+        idFactoryMock
+      );
+      expect(data.annotationType).toEqual(AnnotationType.RICHMEDIA);
+      expect(data.noHTML).toBeTrue();
+      expect(data.richMedia).toBeUndefined();
+    });
+
     it("should skip a Flash instance and prefer a playable one", async function () {
       const flashAssetRef = Ref.get(120, 0);
       const flashInstance = new Dict();
@@ -5020,6 +5661,36 @@ describe("annotation", function () {
         filename: "demo.mp3",
         contentType: "audio/mpeg",
       });
+    });
+
+    it("should preserve parameters in the media clip content type", async function () {
+      const fileSpecRef = Ref.get(205, 0);
+      const fileSpecDict = createAssetDict("demo.bin");
+      const clipDict = createMediaClipDict(
+        fileSpecRef,
+        'video/mp4; codecs="avc1.42E01E, mp4a.40.2"'
+      );
+      const rendition = createRenditionDict(clipDict);
+      const annotation = createScreenAnnotation(206, {
+        action: createRenditionAction(rendition, 206),
+      });
+
+      const xref = new XRefMock([
+        { ref: fileSpecRef, data: fileSpecDict },
+        annotation,
+      ]);
+      fileSpecDict.assignXref(xref);
+
+      const { data } = await AnnotationFactory.create(
+        xref,
+        annotation.ref,
+        annotationGlobalsMock,
+        idFactoryMock
+      );
+      expect(data.noHTML).toBeFalse();
+      expect(data.richMedia.contentType).toEqual(
+        'video/mp4; codecs="avc1.42E01E, mp4a.40.2"'
+      );
     });
 
     it("should derive the content type from the file extension", async function () {

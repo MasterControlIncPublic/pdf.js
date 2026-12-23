@@ -17,6 +17,8 @@ import {
   AbortException,
   assert,
   BBOX_INIT,
+  DEFAULT_VERTICAL_ADVANCE,
+  DEFAULT_VERTICAL_ORIGIN_Y,
   DrawOPS,
   F32_BBOX_INIT,
   FONT_IDENTITY_MATRIX,
@@ -77,6 +79,7 @@ import {
 import { parseMarkedContentProps, textSinkWrapper } from "./evaluator_utils.js";
 import { BaseStream } from "./base_stream.js";
 import { bidi } from "./bidi.js";
+import { CharCodeMap } from "./char_code_map.js";
 import { ColorSpace } from "./colorspace.js";
 import { ColorSpaceUtils } from "./colorspace_utils.js";
 import { compilePatternInfo } from "./obj_bin_transform_core.js";
@@ -105,7 +108,6 @@ const DefaultPartialEvaluatorOptions = Object.freeze({
   iccUrl: null,
   standardFontDataUrl: null,
   wasmUrl: null,
-  hasGPU: false,
 });
 
 const PatternType = {
@@ -125,6 +127,9 @@ const PatternType = {
 const TEXT_CHUNK_BATCH_SIZE = 10;
 
 const deferred = Promise.resolve();
+
+// Callback function used when validating operation arguments.
+const argIsDict = arg => arg instanceof Dict;
 
 // Convert PDF blend mode names to HTML5 blend mode names.
 function normalizeBlendMode(value, parsingArray = false) {
@@ -224,6 +229,7 @@ class PartialEvaluator {
     xref,
     handler,
     pageIndex,
+    pageProxyId = null,
     idFactory,
     fontCache,
     builtInCMapCache,
@@ -236,6 +242,7 @@ class PartialEvaluator {
     this.xref = xref;
     this.handler = handler;
     this.pageIndex = pageIndex;
+    this.pageProxyId = pageProxyId;
     this.idFactory = idFactory;
     this.fontCache = fontCache;
     this.builtInCMapCache = builtInCMapCache;
@@ -597,7 +604,7 @@ class PartialEvaluator {
     }
     return this.handler.send(
       "obj",
-      [objId, this.pageIndex, "Image", imgData],
+      [objId, this.pageProxyId, "Image", imgData],
       transfers
     );
   }
@@ -778,6 +785,7 @@ class PartialEvaluator {
     // of image processing can be done here.
     let objId = `img_${this.idFactory.createObjId()}`,
       cacheGlobally = false,
+      keepDecodedImage = false,
       globalCacheData = null;
 
     if (this.parsingType3Font) {
@@ -792,6 +800,9 @@ class PartialEvaluator {
         assert(!isInline, "Cannot cache an inline image globally.");
 
         objId = `${this.idFactory.getDocId()}_${objId}`;
+      } else if (this.pageProxyId !== null) {
+        this.globalImageCache.startDecodedImage(imageRef, this.pageProxyId);
+        keepDecodedImage = true;
       }
     }
 
@@ -819,10 +830,24 @@ class PartialEvaluator {
         return;
       }
 
-      // For large (at least 500x500) or more complex images that we'll cache
-      // globally, check if the image is still cached locally on the main-thread
-      // to avoid having to re-parse the image (since that can be slow).
-      if (w * h > 250000 || hasMask) {
+      const decodedImgData = this.globalImageCache.takeDecodedImage(imageRef);
+      if (decodedImgData) {
+        if (typeof PDFJSDev === "undefined" || PDFJSDev.test("TESTING")) {
+          decodedImgData.reusedDecodedImage = true;
+        }
+        this.globalImageCache.setData(imageRef, globalCacheData);
+        this.globalImageCache.addByteSize(imageRef, decodedImgData.dataLen);
+
+        this._sendImgData(objId, decodedImgData, cacheGlobally);
+        return;
+      }
+
+      // Outside mozilla-central, try copying large or masked page images
+      // before decoding again.
+      if (
+        (typeof PDFJSDev === "undefined" || !PDFJSDev.test("MOZCENTRAL")) &&
+        (w * h > 250000 || hasMask)
+      ) {
         const localLength = await this.handler.sendWithPromise("commonobj", [
           objId,
           "CopyLocalImage",
@@ -858,6 +883,8 @@ class PartialEvaluator {
 
         if (cacheGlobally) {
           this.globalImageCache.addByteSize(imageRef, imgData.dataLen);
+        } else if (keepDecodedImage) {
+          this.globalImageCache.setDecodedImage(imageRef, imgData);
         }
         return this._sendImgData(objId, imgData, cacheGlobally);
       })
@@ -1576,7 +1603,7 @@ class PartialEvaluator {
       const buffer = compilePatternInfo(patternIR);
       this.handler.send("commonobj", [id, "Pattern", buffer], [buffer]);
     } else {
-      this.handler.send("obj", [id, this.pageIndex, "Pattern", patternIR]);
+      this.handler.send("obj", [id, this.pageProxyId, "Pattern", patternIR]);
     }
     return id;
   }
@@ -1836,7 +1863,7 @@ class PartialEvaluator {
                   );
                 }
                 resolveXObject();
-              }).catch(function (reason) {
+              }).catch(reason => {
                 if (reason instanceof AbortException) {
                   return;
                 }
@@ -2200,7 +2227,7 @@ class PartialEvaluator {
                     seenRefs,
                   })
                   .then(resolveGState, rejectGState);
-              }).catch(function (reason) {
+              }).catch(reason => {
                 if (reason instanceof AbortException) {
                   return;
                 }
@@ -2339,14 +2366,14 @@ class PartialEvaluator {
 
             break;
           case OPS.beginMarkedContent:
-            if (args?.some(arg => arg instanceof Dict)) {
+            if (args?.some(argIsDict)) {
               warn(`getOperatorList - ignoring operator: ${fn}`);
               continue;
             }
             markedContentLevel++;
             break;
           case OPS.endMarkedContent:
-            if (args?.some(arg => arg instanceof Dict)) {
+            if (args?.some(argIsDict)) {
               warn(`getOperatorList - ignoring operator: ${fn}`);
               continue;
             }
@@ -2357,7 +2384,7 @@ class PartialEvaluator {
             break;
           default:
             // Avoid postMessage errors from `Dict` arguments.
-            if (args?.some(arg => arg instanceof Dict)) {
+            if (args?.some(argIsDict)) {
               warn(`getOperatorList - ignoring operator: ${fn}`);
               continue;
             }
@@ -2955,7 +2982,7 @@ class PartialEvaluator {
         currentTextState !== textState &&
         (currentTextState.fontSize !== textState.fontSize ||
           (currentTextState.fontName !== textState.fontName &&
-            (currentTextState.font.name !== textState.font.name ||
+            (currentTextState.font?.name !== textState.font.name ||
               currentTextState.font.vertical !== textState.font.vertical)))
       ) {
         flushTextContentItem();
@@ -2992,20 +3019,17 @@ class PartialEvaluator {
 
       for (let i = 0, ii = glyphs.length; i < ii; i++) {
         const glyph = glyphs[i];
-        const { category, originalCharCode } = glyph;
+        const { category } = glyph;
 
         if (category.isInvisibleFormatMark) {
           continue;
         }
         let charSpacing = baseCharSpacing + (i + 1 === ii ? extraSpacing : 0);
 
-        let glyphWidth = glyph.width;
-        if (font.vertical) {
-          glyphWidth = glyph.vmetric ? glyph.vmetric[0] : -glyphWidth;
-        }
+        const glyphWidth = font.vertical ? glyph.vmetric[0] : glyph.width;
         let scaledDim = glyphWidth * scale;
 
-        if (originalCharCode === 0x20) {
+        if (glyph.isSpace) {
           charSpacing += textState.wordSpacing;
         }
 
@@ -3484,7 +3508,7 @@ class PartialEvaluator {
                     }
                     resolveXObject();
                   }, rejectXObject);
-              }).catch(function (reason) {
+              }).catch(reason => {
                 if (reason instanceof AbortException) {
                   return;
                 }
@@ -3540,7 +3564,7 @@ class PartialEvaluator {
                   resolveGState,
                   rejectGState
                 );
-              }).catch(function (reason) {
+              }).catch(reason => {
                 if (reason instanceof AbortException) {
                   return;
                 }
@@ -3665,7 +3689,7 @@ class PartialEvaluator {
     // glyph mapping in the font.
     // TODO: Loading the built in encoding in the font would allow the
     // differences to be merged in here not require us to hold on to it.
-    const differences = [];
+    const differences = new Map();
     let baseEncodingName = null;
     let encoding;
     if (dict.has("Encoding")) {
@@ -3683,7 +3707,7 @@ class PartialEvaluator {
             if (typeof data === "number") {
               index = data;
             } else if (data instanceof Name) {
-              differences[index++] = data.name;
+              differences.set(index++, data.name);
             } else {
               throw new FormatError(
                 `Invalid entry in 'Differences' array: ${data}`
@@ -3776,13 +3800,12 @@ class PartialEvaluator {
       // The PDF specs state that the flags Symbolic and Nonsymbolic must be
       // mutually exclusive. However, some fonts are marked as both.
       // In that case we ignore the Symbolic flag when there is a Differences
-      // entry (which indicates that the font is used as a non-symbolic
-      // font).
+      // entry (which indicates that the font is used as a non-symbolic font).
       if (
         properties.type === "TrueType" &&
         isSymbolicFont &&
         isNonsymbolicFont &&
-        differences.length !== 0
+        differences.size
       ) {
         properties.flags &= ~FontFlags.Symbolic;
         isSymbolicFont = false;
@@ -3814,7 +3837,7 @@ class PartialEvaluator {
 
     properties.differences = differences;
     properties.baseEncodingName = baseEncodingName;
-    properties.hasEncoding = !!baseEncodingName || differences.length > 0;
+    properties.hasEncoding = !!baseEncodingName || !!differences.size;
     properties.dict = dict;
 
     properties.toUnicode = await toUnicodePromise;
@@ -3832,25 +3855,23 @@ class PartialEvaluator {
   }
 
   /**
-   * @returns {Array}
+   * @returns {CharCodeMap}
    * @private
    */
   _simpleFontToUnicode(properties, forceGlyphs = false) {
     assert(!properties.composite, "Must be a simple font.");
 
-    const toUnicode = [];
+    const toUnicode = new CharCodeMap();
     const encoding = properties.defaultEncoding.slice();
     const baseEncodingName = properties.baseEncodingName;
-    // Merge in the differences array.
-    const differences = properties.differences;
-    for (const charcode in differences) {
-      const glyphName = differences[charcode];
+    // Merge in the differences.
+    for (const [charCode, glyphName] of properties.differences) {
       if (glyphName === ".notdef") {
         // Skip .notdef to prevent rendering errors, e.g. boxes appearing
         // where there should be spaces (fixes issue5256.pdf).
         continue;
       }
-      encoding[charcode] = glyphName;
+      encoding[charCode] = glyphName;
     }
     const glyphsUnicodeMap = getGlyphsUnicode();
     for (const charcode in encoding) {
@@ -3863,7 +3884,7 @@ class PartialEvaluator {
       //    Bibliography) to obtain the corresponding Unicode value.
       let unicode = glyphsUnicodeMap[glyphName];
       if (unicode !== undefined) {
-        toUnicode[charcode] = String.fromCharCode(unicode);
+        toUnicode.set(+charcode, String.fromCharCode(unicode));
         continue;
       }
       // (undocumented) c) Few heuristics to recognize unknown glyphs
@@ -3917,7 +3938,7 @@ class PartialEvaluator {
             case "f_h":
             case "f_t":
             case "T_h":
-              toUnicode[charcode] = glyphName.replaceAll("_", "");
+              toUnicode.set(+charcode, glyphName.replaceAll("_", ""));
               continue;
           }
           break;
@@ -3929,13 +3950,14 @@ class PartialEvaluator {
         if (baseEncodingName && code === +charcode) {
           const baseEncoding = getEncoding(baseEncodingName);
           if (baseEncoding && (glyphName = baseEncoding[charcode])) {
-            toUnicode[charcode] = String.fromCharCode(
-              glyphsUnicodeMap[glyphName]
+            toUnicode.set(
+              +charcode,
+              String.fromCharCode(glyphsUnicodeMap[glyphName])
             );
             continue;
           }
         }
-        toUnicode[charcode] = String.fromCodePoint(code);
+        toUnicode.set(+charcode, String.fromCodePoint(code));
       }
     }
     return toUnicode;
@@ -3943,12 +3965,12 @@ class PartialEvaluator {
 
   /**
    * Builds a char code to unicode map based on section 9.10 of the spec.
-   * @param {Object} properties Font properties object.
+   * @param {object} properties Font properties object.
    * @returns {Promise} A Promise that is resolved with a
    *   {ToUnicodeMap|IdentityToUnicodeMap} object.
    */
   async buildToUnicode(properties) {
-    properties.hasIncludedToUnicodeMap = properties.toUnicode?.length > 0;
+    properties.hasIncludedToUnicodeMap = !!properties.toUnicode?.size;
 
     // Section 9.10.2 Mapping Character Codes to Unicode Values
     if (properties.hasIncludedToUnicodeMap) {
@@ -3974,17 +3996,19 @@ class PartialEvaluator {
     // listed in Table 118 (except Identity–H and Identity–V) or whose
     // descendant CIDFont uses the Adobe-GB1, Adobe-CNS1, Adobe-Japan1, or
     // Adobe-Korea1 character collection:
+    if (typeof PDFJSDev === "undefined" || PDFJSDev.test("TESTING")) {
+      assert(properties.composite, "Must be a composite font.");
+    }
     if (
-      properties.composite &&
-      ((properties.cMap.builtInCMap &&
+      (properties.cMap.builtInCMap &&
         !(properties.cMap instanceof IdentityCMap)) ||
-        // The font is supposed to have a CIDSystemInfo dictionary, but some
-        // PDFs don't include it (fixes issue 17689), hence the `?'.
-        (properties.cidSystemInfo?.registry === "Adobe" &&
-          (properties.cidSystemInfo.ordering === "GB1" ||
-            properties.cidSystemInfo.ordering === "CNS1" ||
-            properties.cidSystemInfo.ordering === "Japan1" ||
-            properties.cidSystemInfo.ordering === "Korea1")))
+      // The font is supposed to have a CIDSystemInfo dictionary, but some
+      // PDFs don't include it (fixes issue 17689), hence the `?'.
+      (properties.cidSystemInfo?.registry === "Adobe" &&
+        (properties.cidSystemInfo.ordering === "GB1" ||
+          properties.cidSystemInfo.ordering === "CNS1" ||
+          properties.cidSystemInfo.ordering === "Japan1" ||
+          properties.cidSystemInfo.ordering === "Korea1"))
     ) {
       // Then:
       // a) Map the character code to a character identifier (CID) according
@@ -4004,9 +4028,9 @@ class PartialEvaluator {
         fetchBuiltInCMap: this._fetchBuiltInCMapBound,
         useCMap: null,
       });
-      const toUnicode = [],
+      const toUnicode = new CharCodeMap(),
         buf = [];
-      properties.cMap.forEach(function (charcode, cid) {
+      properties.cMap.forEach((charcode, cid) => {
         if (cid > 0xffff) {
           throw new FormatError("Max size of CID is 65,535");
         }
@@ -4019,7 +4043,7 @@ class PartialEvaluator {
           for (let i = 0, ii = ucs2.length; i < ii; i += 2) {
             buf.push((ucs2.charCodeAt(i) << 8) + ucs2.charCodeAt(i + 1));
           }
-          toUnicode[charcode] = String.fromCharCode(...buf);
+          toUnicode.set(charcode, String.fromCharCode(...buf));
         }
       });
       return new ToUnicodeMap(toUnicode);
@@ -4040,10 +4064,9 @@ class PartialEvaluator {
         useCMap: null,
       });
 
-      if (cmap instanceof IdentityCMap) {
-        return new IdentityToUnicodeMap(0, 0xffff);
-      }
-      return new ToUnicodeMap(cmap.getMap());
+      return cmap instanceof IdentityCMap
+        ? new IdentityToUnicodeMap(0, 0xffff)
+        : new ToUnicodeMap(cmap.getMap());
     }
     if (cmapObj instanceof BaseStream) {
       try {
@@ -4056,14 +4079,12 @@ class PartialEvaluator {
         if (cmap instanceof IdentityCMap) {
           return new IdentityToUnicodeMap(0, 0xffff);
         }
-        const map = new Array(cmap.length);
+        const map = new CharCodeMap();
         // Convert UTF-16BE
-        // NOTE: cmap can be a sparse array, so use forEach instead of
-        // `for(;;)` to iterate over all keys.
-        cmap.forEach(function (charCode, token) {
+        cmap.forEach((charCode, token) => {
           // Some cmaps contain *only* CID characters (fixes issue9367.pdf).
           if (typeof token === "number") {
-            map[charCode] = String.fromCodePoint(token);
+            map.set(charCode, String.fromCodePoint(token));
             return;
           }
           // Add back omitted leading zeros on odd length tokens
@@ -4083,7 +4104,7 @@ class PartialEvaluator {
             const w2 = (token.charCodeAt(k) << 8) | token.charCodeAt(k + 1);
             str.push(((w1 & 0x3ff) << 10) + (w2 & 0x3ff) + 0x10000);
           }
-          map[charCode] = String.fromCodePoint(...str);
+          map.set(charCode, String.fromCodePoint(...str));
         });
         return new ToUnicodeMap(map);
       } catch (reason) {
@@ -4104,16 +4125,16 @@ class PartialEvaluator {
     // Extract the encoding from the CIDToGIDMap
 
     // Set encoding 0 to later verify the font has an encoding
-    const result = [];
+    const map = new CharCodeMap();
     for (let j = 0, jj = glyphsData.length; j < jj; j++) {
       const glyphID = (glyphsData[j++] << 8) | glyphsData[j];
       const code = j >> 1;
       if (glyphID === 0 && !toUnicode.has(code)) {
         continue;
       }
-      result[code] = glyphID;
+      map.set(code, glyphID);
     }
-    return result;
+    return map;
   }
 
   extractWidths(dict, descriptor, properties) {
@@ -4159,7 +4180,9 @@ class PartialEvaluator {
 
       if (properties.vertical) {
         const dw2 = dict.getArray("DW2");
-        let vmetrics = isNumberArray(dw2, 2) ? dw2 : [880, -1000];
+        let vmetrics = isNumberArray(dw2, 2)
+          ? dw2
+          : [DEFAULT_VERTICAL_ORIGIN_Y, -DEFAULT_VERTICAL_ADVANCE];
         defaultVMetrics = [vmetrics[1], defaultWidth * 0.5, vmetrics[0]];
         vmetrics = dict.get("W2");
         if (Array.isArray(vmetrics)) {
@@ -4293,16 +4316,14 @@ class PartialEvaluator {
 
   buildCharCodeToWidth(widthsByGlyphName, properties) {
     const widths = Object.create(null);
-    const differences = properties.differences;
-    const encoding = properties.defaultEncoding;
+    const diffs = properties.differences,
+      encoding = properties.defaultEncoding;
     for (let charCode = 0; charCode < 256; charCode++) {
-      if (charCode in differences && widthsByGlyphName[differences[charCode]]) {
-        widths[charCode] = widthsByGlyphName[differences[charCode]];
-        continue;
-      }
-      if (charCode in encoding && widthsByGlyphName[encoding[charCode]]) {
-        widths[charCode] = widthsByGlyphName[encoding[charCode]];
-        continue;
+      const width =
+        (diffs.has(charCode) && widthsByGlyphName[diffs.get(charCode)]) ||
+        (charCode in encoding && widthsByGlyphName[encoding[charCode]]);
+      if (width) {
+        widths[charCode] = width;
       }
     }
     return widths;
@@ -4962,6 +4983,14 @@ class TranslatedFont {
             if (!fontBBoxSize) {
               this.#guessType3FontBBox(operatorList);
             }
+            // Reset inherited alpha for colored glyphs (issue 21430).
+            operatorList.fnArray.splice(1, 0, OPS.setGState);
+            operatorList.argsArray.splice(1, 0, [
+              [
+                ["ca", 1],
+                ["CA", 1],
+              ],
+            ]);
             break;
         }
         charProcOperatorList.set(key, operatorList.getIR());

@@ -13,15 +13,30 @@
  * limitations under the License.
  */
 
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { mergeCoverageIntoGlobal } from "../coverage_utils.js";
 import os from "os";
 
 const isMac = os.platform() === "darwin";
 
+/**
+ * Decode PNG data into RGBA pixels.
+ * @param {Uint8Array} data
+ * @returns {Promise<{width: number, height: number, data: Uint8ClampedArray}>}
+ */
+async function decodePNG(data) {
+  const image = await loadImage(data);
+  const { width, height } = image;
+  const ctx = createCanvas(width, height).getContext("2d");
+  ctx.drawImage(image, 0, 0);
+  return { width, height, data: ctx.getImageData(0, 0, width, height).data };
+}
+
 function loadAndWait(filename, selector, zoom, setups, options, viewport) {
   return Promise.all(
     global.integrationSessions.map(async session => {
       const page = await session.browser.newPage();
+      settleEditorBeforeInput(page);
 
       if (viewport) {
         await page.setViewport(viewport);
@@ -31,14 +46,10 @@ function loadAndWait(filename, selector, zoom, setups, options, viewport) {
       // a locale.
       await page.evaluateOnNewDocument(() => {
         Object.defineProperty(navigator, "language", {
-          get() {
-            return "en-US";
-          },
+          get: () => "en-US",
         });
         Object.defineProperty(navigator, "languages", {
-          get() {
-            return ["en-US", "en"];
-          },
+          get: () => ["en-US", "en"],
         });
       });
 
@@ -79,9 +90,7 @@ function loadAndWait(filename, selector, zoom, setups, options, viewport) {
               let app;
               let eventBus;
               Object.defineProperty(window, "PDFViewerApplication", {
-                get() {
-                  return app;
-                },
+                get: () => app,
                 set(newValue) {
                   app = newValue;
                   if (aSetup) {
@@ -89,9 +98,7 @@ function loadAndWait(filename, selector, zoom, setups, options, viewport) {
                     eval(`(${aSetup})`)(app);
                   }
                   Object.defineProperty(app, "eventBus", {
-                    get() {
-                      return eventBus;
-                    },
+                    get: () => eventBus,
                     set(newV) {
                       eventBus = newV;
                       if (evSetup) {
@@ -727,6 +734,37 @@ function waitForEditorMovedInDOM(page) {
   });
 }
 
+/**
+ * Wait two timer turns for deferred editor DOM and focus updates.
+ */
+function waitForEditorFocusSettled(page) {
+  return page.evaluate(
+    () =>
+      new Promise(resolve => {
+        setTimeout(() => setTimeout(resolve, 0), 0);
+      })
+  );
+}
+
+/**
+ * Wait for deferred editor updates before input or focus.
+ */
+function settleEditorBeforeInput(page) {
+  for (const [target, names] of [
+    [page.keyboard, ["down", "up", "press", "type", "sendCharacter"]],
+    [page.mouse, ["down", "click"]],
+    [page, ["focus"]],
+  ]) {
+    for (const name of names) {
+      const method = target[name].bind(target);
+      target[name] = async (...args) => {
+        await waitForEditorFocusSettled(page);
+        return method(...args);
+      };
+    }
+  }
+}
+
 async function scrollIntoView(page, selector) {
   await page.waitForSelector(selector, { visible: true });
   const handle = await page.evaluateHandle(
@@ -981,7 +1019,7 @@ async function kbFocusNext(page, selector = null) {
     }
   }
   if (selector) {
-    await page.waitForSelector(`${selector}:focus`, { visible: true });
+    await page.waitForSelector(`${selector}:focus-within`, { visible: true });
   }
 }
 
@@ -1066,11 +1104,13 @@ function isCanvasMonochrome(page, pageNumber, rectangle, color) {
       const canvasRect = canvas.getBoundingClientRect();
       const ctx = canvas.getContext("2d");
       rect ||= canvasRect;
+      // The canvas is scaled by the devicePixelRatio: convert from CSS pixels.
+      const scale = canvas.width / canvasRect.width;
       const { data } = ctx.getImageData(
-        rect.x - canvasRect.x,
-        rect.y - canvasRect.y,
-        rect.width,
-        rect.height
+        Math.round((rect.x - canvasRect.x) * scale),
+        Math.round((rect.y - canvasRect.y) * scale),
+        Math.round(rect.width * scale),
+        Math.round(rect.height * scale)
       );
       return new Uint32Array(data.buffer).every(x => x === col);
     },
@@ -1195,6 +1235,7 @@ export {
   countStorageEntries,
   createPromise,
   createPromiseWithArgs,
+  decodePNG,
   dragAndDrop,
   firstPageOnTop,
   FSI,

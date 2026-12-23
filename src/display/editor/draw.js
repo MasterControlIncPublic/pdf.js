@@ -20,7 +20,7 @@
 
 import { AnnotationEditorParamsType, unreachable } from "../../shared/util.js";
 import { bindEvents, CurrentPointers } from "./tools.js";
-import { noContextMenu, stopEvent } from "../display_utils.js";
+import { noContextMenu, stopEvent } from "../dom_utils.js";
 import { AnnotationEditor } from "./editor.js";
 
 class DrawingOptions {
@@ -218,15 +218,17 @@ class DrawingEditor extends AnnotationEditor {
   }
 
   /**
-   * @param {Object} options
-   * @return {DrawingOptions} the default options to use for a new editor.
+   * @abstract
+   * @param {object} _options
+   * @returns {DrawingOptions} the default options to use for a new editor.
    */
   static getDefaultDrawingOptions(_options) {
     unreachable("Not implemented");
   }
 
   /**
-   * @return {Map<AnnotationEditorParamsType, string>} a map between the
+   * @abstract
+   * @returns {Map<AnnotationEditorParamsType, string>} a map between the
    *   parameter types and the name of the options.
    */
   // eslint-disable-next-line getter-return
@@ -311,7 +313,9 @@ class DrawingEditor extends AnnotationEditor {
 
   /**
    * Update a property and make this action undoable.
-   * @param {string} color
+   * @param {number} type
+   * @param {string} name
+   * @param {*} value
    */
   _updateProperty(type, name, value) {
     const options = this._drawingOptions;
@@ -485,7 +489,8 @@ class DrawingEditor extends AnnotationEditor {
 
   /** @inheritdoc */
   onceAdded(focus) {
-    if (!this.annotationElementId) {
+    // Don't record creation until the editor has a drawing.
+    if (!this.annotationElementId && this._drawId !== null) {
       this.parent.addUndoableEditor(this);
     }
     this._isDraggable = true;
@@ -838,13 +843,16 @@ class DrawingEditor extends AnnotationEditor {
   }
 
   /**
-   * @param {Object} params
-   * @param {number} params.x - The x coordinate of the event.
-   * @param {number} params.y - The y coordinate of the event.
-   * @param {Array<number>} params.box - The target's client bounding box.
-   * @param {number} params.rotation - The viewport rotation.
-   * @param {AnnotationEditorLayer} params.parent - The parent layer.
-   * @param {boolean} params.isLTR - Whether the direction is left-to-right.
+   * @abstract
+   * @param {object} _params
+   * @param {number} _params.x - The x coordinate of the event.
+   * @param {number} _params.y - The y coordinate of the event.
+   * @param {[number, number, number, number]} _params.box - The target's
+   *   client bounding box.
+   * @param {number} _params.rotation - The viewport rotation.
+   * @param {AnnotationEditorLayer} _params.parent - The parent layer.
+   * @param {boolean} _params.isLTR - Whether the direction is left-to-right.
+   * @param {number} _params.timeStamp - The timestamp of the pointer event.
    */
   static createDrawerInstance(_params) {
     unreachable("Not implemented");
@@ -1002,7 +1010,8 @@ class DrawingEditor extends AnnotationEditor {
           y,
           parentWidth,
           parentHeight,
-          rotation
+          rotation,
+          event.timeStamp
         )
       );
       return;
@@ -1017,6 +1026,7 @@ class DrawingEditor extends AnnotationEditor {
       rotation,
       parent,
       isLTR,
+      timeStamp: event.timeStamp,
     });
     DrawingEditor.#currentDrawingOptions = this.getDefaultDrawingOptions();
     this._currentParent = parent;
@@ -1035,10 +1045,10 @@ class DrawingEditor extends AnnotationEditor {
 
   static _drawMove(event) {
     CurrentPointers.isSameTimeStamp(event.timeStamp);
-    if (!DrawingEditor.#currentDraw) {
-      return;
-    }
-    if (!CurrentPointers.isSamePointerId(event.pointerId)) {
+    if (
+      !DrawingEditor.#currentDraw ||
+      !CurrentPointers.isSamePointerId(event.pointerId)
+    ) {
       return;
     }
     if (CurrentPointers.isUsingMultiplePointers()) {
@@ -1054,13 +1064,16 @@ class DrawingEditor extends AnnotationEditor {
     const coalesced = event.getCoalescedEvents?.();
     if (coalesced?.length) {
       const points = [];
+      const timeStamps = [];
       for (const sample of coalesced) {
         points.push(...this._getPointerCoords(sample, event));
+        timeStamps.push(sample.timeStamp);
       }
-      properties = DrawingEditor.#currentDraw.addPoints(points);
+      properties = DrawingEditor.#currentDraw.addPoints(points, timeStamps);
     } else {
       properties = DrawingEditor.#currentDraw.add(
-        ...this._getPointerCoords(event)
+        ...this._getPointerCoords(event),
+        event.timeStamp
       );
     }
     this._currentParent.drawLayer.updateProperties(
@@ -1103,7 +1116,10 @@ class DrawingEditor extends AnnotationEditor {
     parent.drawLayer.updateProperties(
       this._currentDrawId,
       event?.target === parent.div
-        ? DrawingEditor.#currentDraw.end(...this._getPointerCoords(event))
+        ? DrawingEditor.#currentDraw.end(
+            ...this._getPointerCoords(event),
+            event.timeStamp
+          )
         : DrawingEditor.#currentDraw.end()
     );
     if (this.supportMultipleDrawings) {
@@ -1171,20 +1187,21 @@ class DrawingEditor extends AnnotationEditor {
 
   /**
    * Create the drawing options.
-   * @param {Object} _data
+   * @param {object} _data
    */
   createDrawingOptions(_data) {}
 
   /**
    * Deserialize the drawing outlines.
-   * @param {number} pageX - The x coordinate of the page.
-   * @param {number} pageY - The y coordinate of the page.
-   * @param {number} pageWidth - The width of the page.
-   * @param {number} pageHeight - The height of the page.
-   * @param {number} innerMargin - The outline's inner margin.
-   * @param {Object} data - The data to deserialize.
-   * @param {AnnotationEditorUIManager} uiManager
-   * @returns {Object} The deserialized outlines.
+   * @abstract
+   * @param {number} _pageX - The x coordinate of the page.
+   * @param {number} _pageY - The y coordinate of the page.
+   * @param {number} _pageWidth - The width of the page.
+   * @param {number} _pageHeight - The height of the page.
+   * @param {number} _innerMargin - The outline's inner margin.
+   * @param {object} _data - The data to deserialize.
+   * @param {AnnotationEditorUIManager} _uiManager
+   * @returns {object} The deserialized outlines.
    */
   static deserializeDraw(
     _pageX,

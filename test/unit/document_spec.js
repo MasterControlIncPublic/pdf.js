@@ -18,6 +18,7 @@ import { Dict, Name, Ref } from "../../src/core/primitives.js";
 import { PDFDocument } from "../../src/core/document.js";
 import { StringStream } from "../../src/core/stream.js";
 import { XRef } from "../../src/core/xref.js";
+import { XRefParseException } from "../../src/core/core_utils.js";
 
 describe("document", function () {
   describe("Page", function () {
@@ -72,6 +73,42 @@ describe("document", function () {
       expect(xref.readXRef()).toBeInstanceOf(Dict);
       expect(xref.countUpdatesAfter(0)).toBeNull();
     });
+
+    it("rejects an xref stream whose entries have zero width", function () {
+      const stream = new StringStream(
+        "%PDF-1.5\n" +
+          "1 0 obj\n" +
+          "<</Type/XRef/W[0 0 0]/Index[0 10000000]/Size 10000001" +
+          "/Root 2 0 R/Length 0>>\n" +
+          "stream\nendstream\nendobj\n" +
+          "startxref\n9\n%%EOF\n"
+      );
+      const xref = new XRef(stream, {});
+      xref.setStartXRef(9);
+
+      expect(() => xref.readXRef()).toThrowError(XRefParseException);
+    });
+
+    it("parses xref stream offsets that don't fit in 32 bits", function () {
+      const stream = new StringStream(
+        "%PDF-1.5\n" +
+          "3 0 obj\n" +
+          "<</Type/XRef/W[1 5 2]/Index[0 3]/Size 4" +
+          "/Root 1 0 R/Length 24>>\n" +
+          "stream\n" +
+          "\x00\x00\x00\x00\x00\x00\xff\xff" + // free
+          "\x01\x00\x80\x00\x00\x00\x00\x00" + // 2^31
+          "\x01\x01\x00\x00\x00\x0a\x00\x00" + // 2^32 + 10
+          "\nendstream\nendobj\n" +
+          "startxref\n9\n%%EOF\n"
+      );
+      const xref = new XRef(stream, {});
+      xref.setStartXRef(9);
+      xref.readXRef();
+
+      expect(xref.getEntry(1).offset).toEqual(2 ** 31);
+      expect(xref.getEntry(2).offset).toEqual(2 ** 32 + 10);
+    });
   });
 
   describe("PDFDocument", function () {
@@ -91,18 +128,11 @@ describe("document", function () {
         get docId() {
           return "d0";
         },
-        ensureDoc(prop, args) {
-          return pdfManager.ensure(pdfDocument, prop, args);
-        },
-        ensureCatalog(prop, args) {
-          return pdfManager.ensure(catalog, prop, args);
-        },
+        ensureDoc: (prop, args) => pdfManager.ensure(pdfDocument, prop, args),
+        ensureCatalog: (prop, args) => pdfManager.ensure(catalog, prop, args),
         async ensure(obj, prop, args) {
           const value = obj[prop];
-          if (typeof value === "function") {
-            return value.apply(obj, args);
-          }
-          return value;
+          return typeof value === "function" ? value.apply(obj, args) : value;
         },
         get evaluatorOptions() {
           return { isOffscreenCanvasSupported: false };

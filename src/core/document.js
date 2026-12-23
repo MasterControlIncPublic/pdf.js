@@ -131,14 +131,18 @@ class Page {
     };
   }
 
-  _createPartialEvaluator(handler, pageIndex = this.pageIndex) {
-    // The pageIndex is used to identify the page some objects (like images)
-    // belong to.
+  _createPartialEvaluator(
+    handler,
+    pageIndex = this.pageIndex,
+    pageProxyId = null
+  ) {
+    // Used to route page-local objects to the main-thread PDFPageProxy.
 
     return new PartialEvaluator({
       xref: this.xref,
       handler,
       pageIndex,
+      pageProxyId,
       idFactory: this._localIdFactory,
       fontCache: this.fontCache,
       builtInCMapCache: this.builtInCMapCache,
@@ -160,10 +164,9 @@ class Page {
     if (!Array.isArray(value)) {
       return value;
     }
-    if (value.length === 1 || !(value[0] instanceof Dict)) {
-      return value[0];
-    }
-    return Dict.merge({ xref: this.xref, dictArray: value });
+    return value.length === 1 || !(value[0] instanceof Dict)
+      ? value[0]
+      : Dict.merge({ xref: this.xref, dictArray: value });
   }
 
   get content() {
@@ -341,29 +344,37 @@ class Page {
         }
         continue;
       }
-      if (annotation.popup?.deleted) {
-        const popupRef = Ref.fromString(annotation.popupRef);
-        if (popupRef) {
+      const { popup } = annotation;
+      const popupRef = popup && Ref.fromString(annotation.popupRef);
+      if (popupRef) {
+        if (popup.deleted) {
           deletedAnnotations.put(popupRef);
+        } else {
+          // Reuse the popup reference and dictionary.
+          existingAnnotations?.put(popupRef);
+          popup.ref = popupRef;
+          promises.push(this.#fetchOldAnnotation(popup, popupRef));
         }
       }
       existingAnnotations?.put(ref);
       annotation.ref = ref;
-      promises.push(
-        this.xref.fetchAsync(ref).then(
-          obj => {
-            if (obj instanceof Dict) {
-              annotation.oldAnnotation = obj.clone();
-            }
-          },
-          () => {
-            warn(`Cannot fetch \`oldAnnotation\` for: ${ref}.`);
-          }
-        )
-      );
+      promises.push(this.#fetchOldAnnotation(annotation, ref));
       delete annotation.id;
     }
     await Promise.all(promises);
+  }
+
+  #fetchOldAnnotation(annotation, ref) {
+    return this.xref.fetchAsync(ref).then(
+      obj => {
+        if (obj instanceof Dict) {
+          annotation.oldAnnotation = obj.clone();
+        }
+      },
+      () => {
+        warn(`Cannot fetch \`oldAnnotation\` for: ${ref}.`);
+      }
+    );
   }
 
   async saveNewAnnotations(handler, task, annotations, imagePromises, changes) {
@@ -425,7 +436,7 @@ class Page {
       promises.push(
         annotation
           .save(partialEvaluator, task, annotationStorage, changes)
-          .catch(function (reason) {
+          .catch(reason => {
             warn(
               "save - ignoring annotation data during " +
                 `"${task.name}" task: "${reason}".`
@@ -472,13 +483,18 @@ class Page {
     intent,
     cacheKey,
     pageIndex = this.pageIndex,
+    pageProxyId = null,
     annotationStorage = null,
     modifiedIds = null,
   }) {
     const contentStreamPromise = this.getContentStream();
     const resourcesPromise = this.loadResources(RESOURCES_KEYS_OPERATOR_LIST);
 
-    const partialEvaluator = this._createPartialEvaluator(handler, pageIndex);
+    const partialEvaluator = this._createPartialEvaluator(
+      handler,
+      pageIndex,
+      pageProxyId
+    );
 
     const newAnnotsByPage = !this.xfaFactory
       ? getNewAnnotationsMap(annotationStorage)
@@ -562,7 +578,7 @@ class Page {
           resources,
           this.nonBlendModesSet
         ),
-        pageIndex,
+        pageProxyId,
         cacheKey,
       });
 
@@ -610,7 +626,7 @@ class Page {
       intent & RenderingIntentFlag.ANNOTATIONS_DISABLE
     ) {
       pageOpList.flush(/* lastChunk = */ true);
-      return { length: pageOpList.totalLength };
+      return;
     }
     const renderForms = !!(intent & RenderingIntentFlag.ANNOTATIONS_FORMS),
       isEditing = !!(intent & RenderingIntentFlag.IS_EDITING),
@@ -632,7 +648,7 @@ class Page {
         opListPromises.push(
           annotation
             .getOperatorList(partialEvaluator, task, intent, annotationStorage)
-            .catch(function (reason) {
+            .catch(reason => {
               warn(
                 "getOperatorList - ignoring annotation data during " +
                   `"${task.name}" task: "${reason}".`
@@ -661,7 +677,6 @@ class Page {
       /* lastChunk = */ true,
       /* separateAnnots = */ { form, canvas }
     );
-    return { length: pageOpList.totalLength };
   }
 
   async extractTextContent({
@@ -767,7 +782,7 @@ class Page {
               Infinity,
               Infinity,
             ])
-            .catch(function (reason) {
+            .catch(reason => {
               warn(
                 `getAnnotationsData - ignoring textContent during "${task.name}" task: "${reason}".`
               );
@@ -832,7 +847,7 @@ class Page {
               orphanFields,
               /* collectByType */ null,
               this.ref
-            ).catch(function (reason) {
+            ).catch(reason => {
               warn(`_parsedAnnotations: "${reason}".`);
               return null;
             })
@@ -931,7 +946,7 @@ class Page {
             }
             return annotation.data;
           })
-          .catch(function (reason) {
+          .catch(reason => {
             warn(`collectAnnotationsByType: "${reason}".`);
             return null;
           })
@@ -1047,6 +1062,27 @@ class PDFDocument {
         unreachable("Abstract method `getPageObjId` called.");
       }
     };
+  }
+
+  #createPage(pageIndex, pageDict, ref) {
+    const { catalog, pdfManager, xfaFactory, xref } = this;
+
+    return new Page({
+      pdfManager,
+      xref,
+      pageIndex,
+      pageDict,
+      ref,
+      globalIdFactory: this._globalIdFactory,
+      fontCache: catalog.fontCache,
+      builtInCMapCache: catalog.builtInCMapCache,
+      standardFontDataCache: catalog.standardFontDataCache,
+      globalColorSpaceCache: catalog.globalColorSpaceCache,
+      globalImageCache: catalog.globalImageCache,
+      systemFontCache: catalog.systemFontCache,
+      nonBlendModesSet: catalog.nonBlendModesSet,
+      xfaFactory,
+    });
   }
 
   parse(recoveryMode) {
@@ -1295,14 +1331,23 @@ class PDFDocument {
     return data;
   }
 
+  /**
+   * Whether the document flags indicate XFA-only content, independent of
+   * `enableXfa`.
+   */
+  get hasOnlyXfa() {
+    return shadow(
+      this,
+      "hasOnlyXfa",
+      this.catalog.needsRendering &&
+        this.formInfo.hasXfa &&
+        !this.formInfo.hasAcroForm
+    );
+  }
+
   get xfaFactory() {
     let data;
-    if (
-      this.pdfManager.enableXfa &&
-      this.catalog.needsRendering &&
-      this.formInfo.hasXfa &&
-      !this.formInfo.hasAcroForm
-    ) {
+    if (this.pdfManager.enableXfa && this.hasOnlyXfa) {
       data = this.xfaData;
     }
     return shadow(this, "xfaFactory", data ? new XFAFactory(data) : null);
@@ -1697,24 +1742,8 @@ class PDFDocument {
     } else {
       promise = catalog.getPageDict(pageIndex);
     }
-    promise = promise.then(
-      ([pageDict, ref]) =>
-        new Page({
-          pdfManager: this.pdfManager,
-          xref: this.xref,
-          pageIndex,
-          pageDict,
-          ref,
-          globalIdFactory: this._globalIdFactory,
-          fontCache: catalog.fontCache,
-          builtInCMapCache: catalog.builtInCMapCache,
-          standardFontDataCache: catalog.standardFontDataCache,
-          globalColorSpaceCache: catalog.globalColorSpaceCache,
-          globalImageCache: catalog.globalImageCache,
-          systemFontCache: catalog.systemFontCache,
-          nonBlendModesSet: catalog.nonBlendModesSet,
-          xfaFactory,
-        })
+    promise = promise.then(([pageDict, ref]) =>
+      this.#createPage(pageIndex, pageDict, ref)
     );
 
     this.#pagePromises.set(pageIndex, promise);
@@ -1798,24 +1827,7 @@ class PDFDocument {
           // Prevent "uncaught exception: Object"-messages in the console.
           promise.catch(() => {});
         } else {
-          promise = Promise.resolve(
-            new Page({
-              pdfManager,
-              xref: this.xref,
-              pageIndex,
-              pageDict,
-              ref,
-              globalIdFactory: this._globalIdFactory,
-              fontCache: catalog.fontCache,
-              builtInCMapCache: catalog.builtInCMapCache,
-              standardFontDataCache: catalog.standardFontDataCache,
-              globalColorSpaceCache: this.globalColorSpaceCache,
-              globalImageCache: catalog.globalImageCache,
-              systemFontCache: catalog.systemFontCache,
-              nonBlendModesSet: catalog.nonBlendModesSet,
-              xfaFactory: null,
-            })
-          );
+          promise = Promise.resolve(this.#createPage(pageIndex, pageDict, ref));
         }
 
         this.#pagePromises.set(pageIndex, promise);
@@ -1915,7 +1927,7 @@ class PDFDocument {
         /* pageRef */ null
       )
         .then(annotation => annotation?.getFieldObject())
-        .catch(function (reason) {
+        .catch(reason => {
           warn(`#collectFieldObjects: "${reason}".`);
           return null;
         })
@@ -2263,18 +2275,17 @@ class PDFDocument {
   }
 
   get calculationOrderIds() {
-    const calculationOrder = this.catalog.acroForm?.get("CO");
-    if (!Array.isArray(calculationOrder) || calculationOrder.length === 0) {
-      return shadow(this, "calculationOrderIds", null);
-    }
+    const co = this.catalog.acroForm?.get("CO");
+    let ids = null;
 
-    const ids = [];
-    for (const id of calculationOrder) {
-      if (id instanceof Ref) {
-        ids.push(id.toString());
+    if (Array.isArray(co)) {
+      for (const id of co) {
+        if (id instanceof Ref) {
+          (ids ??= []).push(id.toString());
+        }
       }
     }
-    return shadow(this, "calculationOrderIds", ids.length ? ids : null);
+    return shadow(this, "calculationOrderIds", ids);
   }
 
   get annotationGlobals() {

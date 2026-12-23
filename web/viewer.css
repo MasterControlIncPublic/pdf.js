@@ -69,10 +69,13 @@
     --button-background-color-toolbar-hover,
     color-mix(in srgb, currentColor 17%, transparent)
   );
+  --button-hover-text-color: var(--toggled-btn-text-color);
   --toggled-btn-color: none; /* MC: override upstream's light-dark() value. */
+  --toggled-btn-text-color: var(--toggled-btn-color);
   --toggled-btn-bg-color: rgb(0 0 0 / 0.3);
   --toggled-hover-active-btn-color: rgb(0 0 0 / 0.4);
   --toggled-hover-btn-outline: none;
+  --toggled-hover-btn-outline-offset: 0;
   --dropdown-btn-bg-color: light-dark(rgb(255 255 255), rgb(74 74 79));
   --dropdown-btn-border: 1px solid var(--field-border-color);
   --separator-color: rgb(0 0 0 / 0.3);
@@ -211,12 +214,13 @@
     --toolbar-bg-color: var(--toolbar-background-color);
     --toolbar-border-color: var(--border-color-deemphasized);
     --toggled-btn-color: var(--toolbarbutton-icon-fill);
+    --toggled-btn-text-color: var(--text-color);
     --toggled-btn-bg-color: var(--toolbarbutton-background-color-active);
     --toggled-hover-active-btn-color: var(
       --toolbarbutton-background-color-active
     );
     --dropdown-btn-bg-color: var(--button-background-color);
-    --dropdown-btn-border: 1px solid var(--button-border-color);
+    --dropdown-btn-border: 1px solid var(--border-color-interactive);
     --separator-color: var(--border-color-deemphasized);
     --field-color: var(--text-color);
     --field-bg-color: var(--background-color-box);
@@ -240,15 +244,20 @@
        color-mix(currentColor 17%, transparent)), which would make the hover
        background a faint translucent overlay and hide the ButtonFace icon. */
     --button-hover-color: Highlight;
+    --button-hover-text-color: HighlightText;
     --toolbar-icon-opacity: 1;
     --toolbar-icon-bg-color: ButtonText;
     --toolbar-icon-hover-bg-color: ButtonFace;
     --toggled-hover-active-btn-color: ButtonText;
     --toggled-hover-btn-outline: 2px solid ButtonBorder;
+    /* Keep the outline inside the menu's scroll container. */
+    --toggled-hover-btn-outline-offset: -2px;
     --toolbar-border-color: CanvasText;
     --toolbar-border-bottom: 1px solid var(--toolbar-border-color);
     --toolbar-box-shadow: none;
-    --toggled-btn-color: HighlightText;
+    /* Pair LinkText with Canvas for contrast. */
+    --toggled-btn-color: Canvas;
+    --toggled-btn-text-color: Canvas;
     --toggled-btn-bg-color: LinkText;
     --doorhanger-hover-color: ButtonFace;
     --doorhanger-border-color-whcm: 1px solid ButtonText;
@@ -402,6 +411,8 @@ body {
 }
 
 #viewerContainer:not(.pdfPresentationMode) {
+  /* Don't animate the block-start offset below the notification bar. */
+  transition-property: inset-inline-start;
   transition-duration: var(--sidebar-transition-duration);
   transition-timing-function: var(--sidebar-transition-timing-function);
 }
@@ -419,6 +430,40 @@ body {
   inset-block-start: calc(
     100% + var(--pfn-bar-height, 0px) + var(--sidebar-block-padding)
   );
+}
+/*#endif*/
+
+/* Match the bar styles used by about:pdf. */
+/*#if MOZCENTRAL*/
+#pdfFeaturesNotification {
+  border-radius: 0;
+  border-inline: none;
+  border-block-start: none;
+  --message-bar-icon-container-border-radius-start-start: 0;
+  --message-bar-icon-container-border-radius-end-start: 0;
+  font: message-box;
+  font-size: var(--font-size-root);
+
+  a {
+    color: var(--link-color);
+    text-decoration: underline;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--link-color-hover);
+    }
+
+    &:hover:active {
+      color: var(--link-color-active);
+      text-decoration: none;
+    }
+
+    &:focus-visible {
+      outline: var(--focus-outline);
+      outline-offset: var(--link-focus-outline-offset);
+      border-radius: var(--border-radius-small);
+    }
+  }
 }
 /*#endif*/
 
@@ -686,12 +731,12 @@ body {
   display: inline;
 
   &:has(> input:checked) {
-    color: var(--toggled-btn-color);
+    color: var(--toggled-btn-text-color);
     background-color: var(--toggled-btn-bg-color);
   }
 
   &:is(:hover, :has(> input:focus-visible)) {
-    color: var(--toggled-btn-color);
+    color: var(--button-hover-text-color);
     background-color: var(--button-hover-color);
   }
 
@@ -984,7 +1029,7 @@ dialog :link {
 
   &.toggled {
     background-color: var(--toggled-btn-bg-color);
-    color: var(--toggled-btn-color);
+    color: var(--toggled-btn-text-color);
 
     &::before {
       background-color: var(--toggled-btn-color);
@@ -992,6 +1037,7 @@ dialog :link {
 
     &:hover {
       outline: var(--toggled-hover-btn-outline) !important;
+      outline-offset: var(--toggled-hover-btn-outline-offset);
 
       &:active {
         background-color: var(--toggled-hover-active-btn-color);
@@ -1060,6 +1106,7 @@ dialog :link {
 
     &.toggled:hover:focus-visible {
       --toggled-hover-btn-outline: var(--focus-outline);
+      --toggled-hover-btn-outline-offset: var(--focus-outline-inset);
     }
 
     &.labeled {
@@ -1097,9 +1144,10 @@ dialog :link {
 
   .menuContainer {
     height: auto;
+    /* The viewer height excludes the notification bar. */
     max-height: calc(
-      var(--viewer-container-height) - var(--toolbar-height) -
-        var(--doorhanger-height)
+      var(--viewer-container-height) + var(--pfn-bar-height, 0px) -
+        var(--toolbar-height) - var(--doorhanger-height)
     );
     display: flex;
     flex-direction: column;
@@ -1219,7 +1267,9 @@ dialog :link {
   z-index: 30000;
   cursor: default;
   min-height: 26px;
-  max-height: calc(var(--viewer-container-height) - 40px);
+  max-height: calc(
+    var(--viewer-container-height) + var(--pfn-bar-height, 0px) - 40px
+  );
 
   #secondaryToolbarButtonContainer {
     /*#if GENERIC*/
@@ -1319,6 +1369,25 @@ dialog :link {
     #documentProperties::before {
       mask-image: var(--secondaryToolbarButton-documentProperties-icon);
     }
+
+    /* Let grouped rows shrink without clipping wrapped labels. */
+    /*#if MOZCENTRAL*/
+    @media -moz-pref("pdfjs.enableNova") and -moz-pref("browser.nova.enabled") {
+      > [role="radiogroup"] {
+        display: contents;
+      }
+
+      .toolbarButton.labeled {
+        flex: 0 1 var(--menuitem-height);
+        min-height: min-content;
+
+        > span {
+          min-height: var(--size-item-medium);
+          align-content: center;
+        }
+      }
+    }
+    /*#endif*/
   }
 }
 
@@ -1641,7 +1710,7 @@ dialog :link {
 
     &:is(:hover, :focus-visible) {
       background-color: var(--button-hover-color);
-      color: var(--toggled-btn-color);
+      color: var(--button-hover-text-color);
     }
   }
 
@@ -1666,13 +1735,11 @@ dialog :link {
     background-color: var(--toolbar-icon-hover-bg-color);
   }
 
-  /* Mirror moz-select. Keep the inner select opaque because SelectParent uses
-     its computed background for the option popup; paint hover as a gradient so
-     background-color stays stable. */
+  /* Keep the select's background-color opaque and stable for Firefox's option
+     popup; paint hover with a gradient. */
   /*#if MOZCENTRAL*/
   @media -moz-pref("pdfjs.enableNova") and -moz-pref("browser.nova.enabled") {
     overflow: hidden;
-    border: var(--button-border);
     border-radius: var(--button-border-radius);
     background-color: var(--button-background-color);
     color: var(--button-text-color);
@@ -1714,6 +1781,11 @@ dialog :link {
 
       &:focus-visible {
         outline: none;
+      }
+
+      html[data-toolbar-density="compact"] & {
+        min-height: var(--button-min-height-small);
+        padding-block: var(--button-padding-block-small);
       }
     }
 
@@ -1930,7 +2002,7 @@ dialog :link {
     display: none !important;
   }
   #outerContainer .visibleMediumView:not(.hidden, [hidden]) {
-    display: inline-block !important;
+    display: contents !important;
   }
 }
 
@@ -1950,6 +2022,37 @@ dialog :link {
     display: none;
   }
 }
+
+/* Account for Nova's larger toolbar buttons. */
+/*#if MOZCENTRAL*/
+@media -moz-pref("pdfjs.enableNova") and -moz-pref("browser.nova.enabled") {
+  @media (max-width: 880px) {
+    #outerContainer .hiddenMediumView {
+      display: none !important;
+    }
+    #outerContainer .visibleMediumView:not(.hidden, [hidden]) {
+      display: contents !important;
+    }
+  }
+
+  @media (max-width: 800px) {
+    .hiddenSmallView,
+    .hiddenSmallView * {
+      display: none !important;
+    }
+
+    #toolbarContainer #toolbarViewer .toolbarButtonSpacer {
+      width: 0;
+    }
+  }
+
+  @media (max-width: 700px) {
+    #scaleSelectContainer {
+      display: none;
+    }
+  }
+}
+/*#endif*/
 
 /* MC Custom Styling - Toolbar */
 .mcToolbar {

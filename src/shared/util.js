@@ -30,6 +30,11 @@ const F32_BBOX_INIT = new Float32Array(BBOX_INIT);
 
 const FONT_IDENTITY_MATRIX = [0.001, 0, 0, 0.001, 0, 0];
 
+// Default CIDFont /DW2: [vertical origin y, vertical displacement y].
+// PDF 1.7, Table 5.14 specifies [880 -1000].
+const DEFAULT_VERTICAL_ORIGIN_Y = 880;
+const DEFAULT_VERTICAL_ADVANCE = 1000;
+
 // Represent the percentage of the height of a single-line field over
 // the font size. Acrobat seems to use this value.
 const LINE_FACTOR = 1.35;
@@ -441,11 +446,10 @@ function _isValidProtocol(url) {
 
 /**
  * Attempts to create a valid absolute URL.
- *
  * @param {URL|string} url - An absolute, or relative, URL.
  * @param {URL|string} [baseUrl] - An absolute URL.
- * @param {Object} [options]
- * @returns Either a valid {URL}, or `null` otherwise.
+ * @param {object} [options]
+ * @returns {URL | null} Either a valid {@link URL}, or `null` otherwise.
  */
 function createValidAbsoluteUrl(url, baseUrl = null, options = null) {
   if (!url) {
@@ -477,7 +481,6 @@ function createValidAbsoluteUrl(url, baseUrl = null, options = null) {
 
 /**
  * Remove, or replace, the hash property of the URL.
- *
  * @param {URL|string} url - The absolute, or relative, URL.
  * @param {string} hash - The hash property (use an empty string to remove it).
  * @param {boolean} [allowRel] - Allow relative URLs.
@@ -640,6 +643,14 @@ class FeatureTest {
     );
   }
 
+  static get isVideoFrameSupported() {
+    return shadow(
+      this,
+      "isVideoFrameSupported",
+      typeof VideoFrame !== "undefined"
+    );
+  }
+
   static get isFloat16ArraySupported() {
     return shadow(
       this,
@@ -728,6 +739,14 @@ class Util {
 
   static makeHexColor(r, g, b) {
     return `#${this.hexNums[r]}${this.hexNums[g]}${this.hexNums[b]}`;
+  }
+
+  static get identity0to256Map() {
+    return shadow(
+      this,
+      "identity0to256Map",
+      Uint8Array.from({ length: 256 }, (_, i) => i)
+    );
   }
 
   // Concatenates two transformation matrices together and returns the result.
@@ -824,10 +843,10 @@ class Util {
       b2 += m1r2;
     }
 
-    output[0] = Math.min(output[0], a0, a1, a2, a3);
-    output[1] = Math.min(output[1], b0, b1, b2, b3);
-    output[2] = Math.max(output[2], a0, a1, a2, a3);
-    output[3] = Math.max(output[3], b0, b1, b2, b3);
+    output[0] = Math.min(output[0], a0, a1, Math.min(a2, a3));
+    output[1] = Math.min(output[1], b0, b1, Math.min(b2, b3));
+    output[2] = Math.max(output[2], a0, a1, Math.max(a2, a3));
+    output[3] = Math.max(output[3], b0, b1, Math.max(b2, b3));
   }
 
   static inverseTransform(m) {
@@ -902,11 +921,7 @@ class Util {
       Math.max(rect1[1], rect1[3]),
       Math.max(rect2[1], rect2[3])
     );
-    if (yLow > yHigh) {
-      return null;
-    }
-
-    return [xLow, yLow, xHigh, yHigh];
+    return yLow > yHigh ? null : [xLow, yLow, xHigh, yHigh];
   }
 
   static pointBoundingBox(x, y, minMax) {
@@ -1067,10 +1082,7 @@ function normalizeUnicode(str) {
 }
 
 function getUuid() {
-  if (
-    (typeof PDFJSDev !== "undefined" && PDFJSDev.test("MOZCENTRAL")) ||
-    typeof crypto.randomUUID === "function"
-  ) {
+  if (typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
   const buf = new Uint8Array(32);
@@ -1184,6 +1196,8 @@ export {
   BBOX_INIT,
   bytesToString,
   createValidAbsoluteUrl,
+  DEFAULT_VERTICAL_ADVANCE,
+  DEFAULT_VERTICAL_ORIGIN_Y,
   DocumentActionEventType,
   DrawOPS,
   F32_BBOX_INIT,

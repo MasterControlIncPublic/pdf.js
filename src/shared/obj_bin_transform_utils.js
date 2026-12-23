@@ -37,19 +37,13 @@ class FONT_INFO {
     "vertical",
   ];
 
-  static numbers = ["ascent", "defaultWidth", "descent"];
+  static strings = ["fallbackName", "loadedName"];
 
-  static strings = ["fallbackName", "loadedName", "mimetype", "name"];
-
-  static OFFSET_NUMBERS = Math.ceil((this.bools.length * 2) / 8);
-
-  static OFFSET_BBOX = this.OFFSET_NUMBERS + this.numbers.length * 8;
+  static OFFSET_BBOX = Math.ceil((this.bools.length * 2) / 8);
 
   static OFFSET_FONT_MATRIX = this.OFFSET_BBOX + 1 + 2 * 4;
 
-  static OFFSET_DEFAULT_VMETRICS = this.OFFSET_FONT_MATRIX + 1 + 8 * 6;
-
-  static OFFSET_STRINGS = this.OFFSET_DEFAULT_VMETRICS + 1 + 2 * 3;
+  static OFFSET_STRINGS = this.OFFSET_FONT_MATRIX + 1 + 8 * 6;
 }
 
 class PATTERN_INFO {

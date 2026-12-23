@@ -14,9 +14,7 @@
  */
 /* eslint-disable radix */
 
-import { PDFObject } from "./pdf_object.js";
-
-class Util extends PDFObject {
+class Util {
   #createDateActionsBound = this.#createDateActions.bind(this);
 
   #createScandDataBound = this.#createScandData.bind(this);
@@ -53,13 +51,6 @@ class Util extends PDFObject {
   MILLISECONDS_IN_DAY = 86400000;
 
   MILLISECONDS_IN_WEEK = 604800000;
-
-  constructor(data) {
-    super(data);
-
-    // used with crackURL
-    this._externalCall = data.externalCall;
-  }
 
   printf(...args) {
     if (args.length === 0) {
@@ -176,7 +167,9 @@ class Util extends PDFObject {
         }
 
         let sign = "";
-        if (intPart < 0) {
+        // For negative numbers in (-1, 0) the integer part is -0, hence the
+        // sign must be taken from the argument itself.
+        if (intPart < 0 || (cConvChar === "f" && arg < 0)) {
           sign = "-";
           intPart = -intPart;
         } else if (cFlags & PLUS) {
@@ -259,11 +252,9 @@ class Util extends PDFObject {
 
     const patterns =
       /(mmmm|mmm|mm|m|dddd|ddd|dd|d|yyyy|yy|HH|H|hh|h|MM|M|ss|s|tt|t|\\.)/g;
-    return cFormat.replaceAll(patterns, function (_, pattern) {
-      return pattern in handlers
-        ? handlers[pattern](data)
-        : pattern.charCodeAt(1);
-    });
+    return cFormat.replaceAll(patterns, (_, pattern) =>
+      pattern in handlers ? handlers[pattern](data) : pattern.charAt(1)
+    );
   }
 
   printx(cFormat, cSource) {
@@ -452,10 +443,6 @@ class Util extends PDFObject {
     );
   }
 
-  scand(cFormat, cDate) {
-    return this._scand(cFormat, cDate);
-  }
-
   #createScandData(cFormat) {
     const months = this.#months,
       days = this.#days;
@@ -602,10 +589,11 @@ class Util extends PDFObject {
         : pattern;
     });
 
-    return [new RegExp(`^${re}$`, "g"), actions];
+    // A global regex would retain lastIndex after a successful match.
+    return [new RegExp(`^${re}$`), actions];
   }
 
-  _scand(cFormat, cDate, strict = false) {
+  scand(cFormat, cDate) {
     if (typeof cDate !== "string") {
       return new Date(cDate);
     }
@@ -627,7 +615,7 @@ class Util extends PDFObject {
 
     const matches = regex.exec(cDate);
     if (!matches || matches.length !== actions.length + 1) {
-      return strict ? null : this.#tryToGuessDate(cFormat, cDate);
+      return this.#tryToGuessDate(cFormat, cDate);
     }
 
     const data = {

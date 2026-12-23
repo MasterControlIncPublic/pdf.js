@@ -64,16 +64,10 @@ describe("obj_bin_transform", function () {
       missingFile: true,
       remeasure: true,
       vertical: true,
-      ascent: 1,
-      defaultWidth: 1,
-      descent: 1,
       bbox: [1, 1, 1, 1],
       fontMatrix: [1, 1, 1, 1, 1, 1],
-      defaultVMetrics: [1, 1, 1],
       fallbackName: "string",
       loadedName: "string",
-      mimetype: "string",
-      name: "string",
       data: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
       uselessProp: "something",
     };
@@ -99,7 +93,7 @@ describe("obj_bin_transform", function () {
       describe("SystemFontInfo", function () {
         it("must roundtrip correctly for SystemFontInfo", function () {
           const { encoder } = InfoUtils;
-          let sizeEstimate = 1 + 4;
+          let sizeEstimate = 4;
           for (const string of [
             "some string",
             "another string",
@@ -113,7 +107,6 @@ describe("obj_bin_transform", function () {
           const buffer = compileSystemFontInfo(systemFontInfo);
           expect(buffer.byteLength).toEqual(sizeEstimate);
           const deserialized = new SystemFontInfo(buffer);
-          expect(deserialized.guessFallback).toBeFalse();
           expect(deserialized.css).toEqual("some string");
           expect(deserialized.loadedName).toEqual("another string");
           expect(deserialized.baseFontName).toEqual("base name");
@@ -127,14 +120,14 @@ describe("obj_bin_transform", function () {
 
       describe("FontInfo", function () {
         it("must roundtrip correctly for FontInfo", function () {
-          let sizeEstimate = 92; // fixed offset until the strings
+          let sizeEstimate = 41; // fixed offset until the strings
           const { encoder } = InfoUtils;
           sizeEstimate += 4 + 4 * (4 + encoder.encode("string").length);
           sizeEstimate += 4 + 4; // cssFontInfo and systemFontInfo
           sizeEstimate += 4 + fontInfo.data.length;
           const buffer = compileFontInfo(fontInfo);
           expect(buffer.byteLength).toEqual(sizeEstimate);
-          const deserialized = new FontInfo({ buffer });
+          const deserialized = new FontInfo(buffer);
           expect(deserialized.black).toBeTrue();
           expect(deserialized.bold).toBeTrue();
           expect(deserialized.disableFontFace).toBeTrue();
@@ -145,16 +138,10 @@ describe("obj_bin_transform", function () {
           expect(deserialized.missingFile).toBeTrue();
           expect(deserialized.remeasure).toBeTrue();
           expect(deserialized.vertical).toBeTrue();
-          expect(deserialized.ascent).toEqual(1);
-          expect(deserialized.defaultWidth).toEqual(1);
-          expect(deserialized.descent).toEqual(1);
           expect(deserialized.bbox).toEqual([1, 1, 1, 1]);
           expect(deserialized.fontMatrix).toEqual([1, 1, 1, 1, 1, 1]);
-          expect(deserialized.defaultVMetrics).toEqual([1, 1, 1]);
           expect(deserialized.fallbackName).toEqual("string");
           expect(deserialized.loadedName).toEqual("string");
-          expect(deserialized.mimetype).toEqual("string");
-          expect(deserialized.name).toEqual("string");
           expect(Array.from(deserialized.data)).toEqual([
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
           ]);
@@ -169,7 +156,7 @@ describe("obj_bin_transform", function () {
             cssFontInfo,
             systemFontInfo,
           });
-          const deserialized = new FontInfo({ buffer });
+          const deserialized = new FontInfo(buffer);
           expect(deserialized.cssFontInfo.fontWeight).toEqual("not a number");
           expect(deserialized.systemFontInfo.src).toEqual("source");
         });

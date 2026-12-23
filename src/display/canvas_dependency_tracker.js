@@ -70,6 +70,17 @@ class BBoxReader {
     this.#coords = coords;
   }
 
+  static fromBuffer(buffer) {
+    return new BBoxReader(
+      new Uint32Array(buffer),
+      new Uint8ClampedArray(buffer)
+    );
+  }
+
+  get buffer() {
+    return this.#bboxes.buffer;
+  }
+
   get length() {
     return this.#bboxes.length;
   }
@@ -300,8 +311,9 @@ class CanvasBBoxTracker {
 
   /**
    * @param {number} idx
-   * @param {boolean} [preserve=false] - When false, the pending bounding box is
-   *   cleared once recorded; pass true to keep it for subsequent operations.
+   * @param {boolean} [preserve=false] - When false, the pending bounding box
+   *   is cleared once recorded; pass true to keep it for subsequent
+   *   operations.
    * @param {Iterable<Iterable<number>>} [dependencyLists] - Groups of operation
    *   indices whose bounding boxes are also expanded to cover this operation.
    */
@@ -803,7 +815,6 @@ class CanvasDependencyTracker {
  * Used to track dependencies of nested operations list, that
  * should actually all map to the index of the operation that
  * contains the nested list.
- *
  * @implements {CanvasDependencyTracker}
  */
 class CanvasNestedDependencyTracker {
@@ -1028,7 +1039,6 @@ class CanvasNestedDependencyTracker {
 
   /**
    * @param {number} idx
-   * @param {SimpleDependency[]} dependencyNames
    */
   recordOperation(idx) {
     this.#dependencyTracker.recordOperation(this.#opIdx, true);
@@ -1110,7 +1120,7 @@ const Dependencies = {
     "sameLineText",
   ],
   transform: ["transform"],
-  transformAndFill: ["transform", "fillColor"],
+  transformAndFill: ["transform", "filter", "fillColor"],
 };
 
 /**
@@ -1259,10 +1269,33 @@ class CanvasImagesTracker {
   }
 }
 
+function createCanvasTrackers(
+  canvas,
+  operationsCount,
+  {
+    recordOperations = false,
+    recordImages = false,
+    recordDebugMetadata = false,
+  }
+) {
+  const bboxTracker =
+    recordOperations || recordImages
+      ? new CanvasBBoxTracker(canvas, operationsCount)
+      : null;
+  return {
+    dependencyTracker: recordOperations
+      ? new CanvasDependencyTracker(bboxTracker, recordDebugMetadata)
+      : bboxTracker,
+    imagesTracker: recordImages ? new CanvasImagesTracker(canvas) : null,
+  };
+}
+
 export {
+  BBoxReader,
   CanvasBBoxTracker,
   CanvasDependencyTracker,
   CanvasImagesTracker,
   CanvasNestedDependencyTracker,
+  createCanvasTrackers,
   Dependencies,
 };
