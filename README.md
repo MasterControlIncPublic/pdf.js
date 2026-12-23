@@ -64,7 +64,7 @@ Use a **squash merge PR for new feature work**. This keeps the development commi
 
 ### Changes We Have Made From Mainline
 The customizations registry lists all MC customizations:
-[`.claude/skills/pdfjs-upstream-update/customizations.md`](.claude/skills/pdfjs-upstream-update/customizations.md).
+[`MC-CUSTOMIZATIONS.md`](MC-CUSTOMIZATIONS.md).
 Each entry has the files, the reason, a sentinel check, and a test.
 Add an entry in the same PR as each new customization.
 
