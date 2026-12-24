@@ -222,13 +222,23 @@ Test case IDs (TC-xx) come from the internal test plan for the PDF viewer.
 - Files: `web/viewer.html`
 - Sentinel: web/viewer.html :: oncontextmenu="return false;"
 - Sentinel: web/viewer.html :: id="mainContainer" class="disablePrint"
-- **Known issue (to confirm inside MC):** the context menu may not be blocked.
-  The generic build has a Content-Security-Policy meta tag (`script-src 'self'`)
-  that blocks inline handlers, so the `oncontextmenu` attribute may not run. The
-  console shows "Executing inline event handler violates ... Content Security
-  Policy". The `disablePrint` class is not affected. If it is a defect inside
-  MC, add a `contextmenu` listener in `web/viewer.js`. The sentinel proves only
-  that the attribute text is present. Remove this note when it is resolved.
+- **Known issue (confirmed inside MC, QX-37066): the context menu is not
+  blocked.** MC added `oncontextmenu="return false;"` in 2018 (commit
+  `74ecdbf19`) specifically to disable the browser's right-click menu. Mozilla
+  later added a Content-Security-Policy meta tag to `viewer.html` (bug
+  1960363, commit `94de952b6`); the generic build's policy is `script-src
+  'self' 'wasm-unsafe-eval'`, with no `'unsafe-inline'`, so the browser blocks
+  the inline `oncontextmenu` attribute as an inline script and the console
+  shows "Executing inline event handler violates ... Content Security Policy".
+  This predates the current merge — `94de952b6` is already contained in
+  `v6.3.289` and in `v6.3.415-mc` (the version in production before this
+  update) — so it is a pre-existing production defect, not a regression from
+  this merge. The `disablePrint` class is not affected (it is CSS, not an
+  inline handler). The fix: add a `contextmenu` listener in `web/viewer.js`
+  (a handler attached from an external script is not an inline script, so
+  `'self'` already permits it) and remove the dead `oncontextmenu` attributes.
+  Deferred as of QX-37066 — raise it as a separate follow-up. The sentinel
+  proves only that the attribute text is present, not that it works.
 - Test: Right-click the viewer. No menu must appear (fails now). Browser print
   must not show the viewer.
 
