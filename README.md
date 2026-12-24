@@ -1,6 +1,58 @@
 # MasterControl Fork info
 We forked PDF.js to apply a few customizations to its viewer. We work from a branch named `mc-master`. We also added gulp tasks that build the viewer and deploy it to our Artifactory instance. After you check out `mc-master`, use the instructions in the original README (below) to install the dependencies.
 
+> **Heads up: you need a second GitHub account for this repository.** This fork is in the `MasterControlIncPublic` GitHub organization. Your MasterControl work account (a GitHub Enterprise Managed User) cannot access it. You need another GitHub account that is a member of that organization, and an SSH setup that uses it for this repository only. See [Access to this repository](#access-to-this-repository). To test your setup, run `node .claude/skills/pdfjs-upstream-update/scripts/check-github-access.mjs`.
+
+## Access to this repository
+Most MasterControl repositories use your managed work account. This one does not. A managed account cannot read or write a repository in a different organization, and it cannot open pull requests there. You will see errors such as `Repository not found`, `Permission denied (publickey)`, or `As an Enterprise Managed User, you cannot access this content`.
+
+You need:
+- a GitHub account that is **not** your managed work account;
+- membership of the `MasterControlIncPublic` organization with write access to `pdf.js` (ask an owner of the organization);
+- an SSH key for that account, and an SSH host alias that uses it only for this repository.
+
+### One-time setup
+1. **Make an SSH key for the second account.** Run `ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_mcPublic -C "pdf.js fork"`. Add the public key (the `.pub` file) to the second account: GitHub > Settings > SSH and GPG keys. Never share or commit the private key.
+2. **Add a host alias to your SSH config.** The file is `~/.ssh/config` (on Windows: `C:\Users\<you>\.ssh\config`). Add this block:
+    ```
+    Host github.com-mcPublic
+      HostName github.com
+      User git
+      IdentityFile ~/.ssh/id_ed25519_mcPublic
+      IdentitiesOnly yes
+    ```
+   SSH then uses the second account's key for this alias only. Your work key stays in use for all other repositories. `IdentitiesOnly yes` is important: without it, SSH can offer your work key first.
+3. **Use the alias in the remote.**
+   - New clone: `git clone git@github.com-mcPublic:MasterControlIncPublic/pdf.js.git`
+   - Existing clone: `git remote set-url origin git@github.com-mcPublic:MasterControlIncPublic/pdf.js.git`
+   - Keep `upstream` as `https://github.com/mozilla/pdf.js.git`. It needs no account.
+4. **Set your commit identity for this repository only.** This is a public repository, so the name and email show in the history. Run `git config user.name "Your Name"` and `git config user.email "<address you want to be public>"` (no `--global`). GitHub offers a no-reply address in Settings > Emails.
+5. **Check it.** `ssh -T git@github.com-mcPublic` must answer `Hi <second account>!`. Then run `node .claude/skills/pdfjs-upstream-update/scripts/check-github-access.mjs`. It checks the remote, the alias, the account, read and write access, and `gh`, and it tells you what to fix. It does not read your keys or change any setting.
+
+### Pull requests
+Open and change pull requests as the second account. With the managed account, `gh pr create` fails with the error above. Choose one way:
+- **A separate `gh` profile (recommended).** It works like the SSH alias: `gh` acts as the second account for this repository only, and your normal `gh` login (the managed account) does not change. Scripts and Claude can then open and merge pull requests for you.
+  1. **Log in once**, in a normal terminal window (not inside Claude Code, because the login asks you to press Enter).
+     - PowerShell: `$env:GH_CONFIG_DIR = "$HOME\.config\gh-mcpublic"; gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web --clipboard`
+     - Bash: `GH_CONFIG_DIR="$HOME/.config/gh-mcpublic" gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web --clipboard`
+
+     > **Watch the browser.** The command prints a one-time code (and copies it with `--clipboard`), and then it opens your **default browser**. That browser is probably signed in to your **enterprise (managed) account**. Authorizing there gives `gh` the wrong account. Close that window. Instead, open **https://github.com/login/device** yourself in a browser or browser profile that is signed in to the **second (public) account**, and enter the code there. Check the account name that GitHub shows before you approve.
+
+     `--hostname github.com` names the GitHub **server**. Do not put the SSH host alias there. `gh` talks to GitHub over HTTPS with its own token, and it does not use your SSH config. `git push` still uses the remote URL and the SSH alias.
+  2. **Set the user environment variable `PDFJS_GH_CONFIG_DIR`** to the **full path** of that folder (for example `C:\Users\<you>\.config\gh-mcpublic`; a `~` is not expanded in an environment variable). **Restart the terminal and Claude Code afterwards**, or they do not see the new variable. The check script and the skill use it. Do **not** set `GH_CONFIG_DIR` itself as a permanent variable: every program that runs `gh` would then act as the second account.
+  3. **For your own commands,** set `GH_CONFIG_DIR` for that one command. Bash: `GH_CONFIG_DIR="$PDFJS_GH_CONFIG_DIR" gh pr create ...`. PowerShell: `$env:GH_CONFIG_DIR = $env:PDFJS_GH_CONFIG_DIR; gh pr create ...`
+
+  The folder holds only the second account's login. It is a separate, empty `gh` profile, and it does not need your normal `gh` account. Your normal profile is not changed. If the system keyring is not available, `gh` stores the token in a file in this folder, so protect the folder.
+- **Switch accounts.** Run `gh auth login` for the second account in the normal profile. Run `gh auth switch --user <second account>` before work on this repository and switch back for MasterControl repositories. `gh auth status` shows the active account. This is easy to forget.
+- **A browser.** Sign in to GitHub with the second account in a separate browser profile, and use the website.
+- **A token in `GH_TOKEN`** overrides the `gh` login for a command. We do not recommend it. If you use it, use a fine-grained token that is limited to this repository, and never put it in a file, a commit or a chat.
+
+### Common problems
+- **`Repository not found` or `Permission denied` on fetch or push:** SSH is using the wrong key, or the account is not in the organization. Run the check script and `ssh -T git@github.com-mcPublic`.
+- **It worked before, and now it fails after a long break:** the key can be removed from the account, the SSH config can be replaced, or the organization membership can end. Run the check script.
+- **A password prompt appears:** the remote uses HTTPS. Use `git remote set-url` as in step 3.
+- **Your work email shows in the history:** set the identity for this repository (step 4). Commits that are already pushed keep the old identity.
+
 ## Maintaining our fork
 The `master` branch in our fork must be identical to `master` in Mozilla's repository. It is always safe to sync `master` with upstream and push it to our repository. No special testing is necessary.
 
@@ -44,7 +96,7 @@ Do not use the "Sync Fork" button in the GitHub UI. It does not copy the tags.
 Do this after you sync `master`. Keep this work separate from your story or defect work. This gives a clearer history.
 
 - Choose a mozilla release to merge. Choose a release tag, not `master`. The `master` branch can have unreleased and untested functionality.
-- Merge the tag into a new branch that is based on `mc-master`. The first command creates the branch and switches to it. Name the branch `<JIRA>_merge-mozilla-v<tag>-into-mc-master`.
+- Merge the tag into a new branch that is based on `mc-master` (the **merge branch**). The first command creates the branch and switches to it. Name the branch `<JIRA>_merge-mozilla-v<tag>-into-mc-master`.
     ```
     $ git switch -c QX-12345_merge-mozilla-v6.3.289-into-mc-master mc-master
     $ git merge v6.3.289
@@ -52,10 +104,15 @@ Do this after you sync `master`. Keep this work separate from your story or defe
 - Resolve the merge conflicts. These suggestions can help:
   - Compare `mc-master` with the last upstream tag that it contains. This shows only the MC changes. Use the GitHub compare tool, but be aware that it can mislead because of how it reads merge history: https://github.com/MasterControlIncPublic/pdf.js/compare/v4.3.136...MasterControlIncPublic:pdf.js:mc-master
   - Or use this command: `git diff v4.3.136 mc-master`
-- Make sure that the MC customizations are still in place and that the viewer works. Install the build in an MC site and run the test plan (see "Testing the viewer after a merge").
-- Create a merge commit PR for the merge branch. It must go in before your story branch PR.
-  - **Use a merge commit PR, not a squash.** A merge commit keeps Mozilla's commit history. It also makes future merges possible. Put the Mozilla version in the PR title.
-  - **Select our repository when you create the PR. Do not select Mozilla's repository.**
+- Commit the merge. This merge commit holds Mozilla's changes and only the conflict resolutions that the merge needs. Add no other commit to the merge branch.
+- Create a second branch from the merge branch (the **fix branch**): `<JIRA>_merge-mozilla-v<tag>-post-merge-mc-fixes`. Do all other work on it: restore or adjust MC customizations, fix problems that the new release causes, update the registry and the docs, and add tests. Many commits are fine.
+- Make sure that the MC customizations are still in place and that the viewer works. Install the build from the fix branch in an MC site and run the test plan (see "Testing the viewer after a merge").
+- Open two PRs:
+  - **PR A:** the merge branch into `mc-master`. It merges with a **merge commit, not a squash**. A merge commit keeps Mozilla's commit history. It also makes future merges possible. Put the Mozilla version in the PR title.
+  - **PR B:** the fix branch into the **merge branch**. It merges with a **squash**. Reviewers read PR B for the MC-specific changes. PR A mostly shows Mozilla's own changes.
+  - **Select our repository when you create the PRs. Do not select Mozilla's repository.**
+- When both PRs are approved, merge PR B first (squash into the merge branch), then PR A (merge commit into `mc-master`). The result is Mozilla's merge commit plus one squashed commit with all MC changes. No commit may follow.
+- This PR pair must go in before your story branch PR.
 
 ### Feature Work
 Do new feature work on a feature branch that is based on `mc-master`.
@@ -64,7 +121,7 @@ Use a **squash merge PR for new feature work**. This keeps the development commi
 
 ### Changes We Have Made From Mainline
 The customizations registry lists all MC customizations:
-[`.claude/skills/pdfjs-upstream-update/customizations.md`](.claude/skills/pdfjs-upstream-update/customizations.md).
+[`MC-CUSTOMIZATIONS.md`](MC-CUSTOMIZATIONS.md).
 Each entry has the files, the reason, a sentinel check, and a test.
 Add an entry in the same PR as each new customization.
 
@@ -111,19 +168,13 @@ gulp unittest --headless     # Headless mode (faster)
 ### Deploying an artifact to Artifactory
 Make sure that you have no uncommitted changes. The build puts them in the zip file. Set these environment variables (the names that `gulpfile.mjs` reads): `mc_artifactory_url` (the Artifactory context URL, `https://<host>/artifactory`, the same value as for the other MC repositories), `mc_artifactory_user` and `mc_artifactory_api_key`. The password can be your Artifactory API key. The deploy tasks call `mc-build` first.
 
-> **Known issue (QX-18361):** The deploy tasks `mc-deploy-snapshot` and `mc-deploy-release` are the preferred method, but they do not work now. Use the workaround below until we fix them. When the tasks work again, remove the workaround.
-
-**Workaround: upload the zip file manually.**
-1. Run `$ gulp mc-build`.
-2. Copy the `.zip` file from the `build` folder into the `generic-artifactory-zip-uploader` (see the internal guide for where to find it). Follow the README of that repository.
-
 #### Deploying a snapshot
-Preferred: `$ gulp mc-deploy-snapshot`. Until the task works, use the workaround above.
+`$ gulp mc-deploy-snapshot`
 
 #### Deploying a release
 **Build releases only from `mc-master`.** A release goes directly to our `libs-release-local` repository. **Be careful.**
 
-Preferred: `$ gulp mc-deploy-release`. Before you run it, make sure that the version in `pdfjs.config` is correct. Until the task works, use the workaround above.
+`$ gulp mc-deploy-release`. Before you run it, make sure that the version in `pdfjs.config` is correct.
 
 Tag the commit that you deployed. Run this task on `mc-master` after `mc-build` and after you upload the zip file:
 
@@ -137,8 +188,6 @@ The Mozilla release that the build is based on is not in the tag name. It is in 
 - The tag message. Show it with `git tag -n9 v6.3.415-mc`.
 - `PDFjs/version.json` in the artifact (the `mozillaBase` field), and the browser console line when a document opens, for example `(PDF.js: 6.3.415 [ca483c74c, Mozilla v6.3.289])`.
 - The Jira story (a comment with the artifact version, the tag, and the Mozilla base) and the title of the merge PR.
-
-TODO: When `mc-deploy-release` works again, run `mc-tag` at the end of that task.
 
 # ORIGINAL README BELOW
 # PDF.js [![CI](https://github.com/mozilla/pdf.js/actions/workflows/ci.yml/badge.svg?query=branch%3Amaster)](https://github.com/mozilla/pdf.js/actions/workflows/ci.yml?query=branch%3Amaster) [![codecov](https://codecov.io/gh/mozilla/pdf.js/branch/master/graph/badge.svg)](https://codecov.io/gh/mozilla/pdf.js) [![Reference images](https://img.shields.io/endpoint?url=https%3A%2F%2Fmozilla.github.io%2Fpdf.js.refs%2Fmakeref-badge.json)](https://github.com/mozilla/pdf.js.refs/commits/main) [![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/mozilla/pdf.js?utm_source=badge)

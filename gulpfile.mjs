@@ -3458,21 +3458,36 @@ gulp.task(
   "mc-deploy-snapshot",
   gulp.series("mc-build", function deploySnapshot(done) {
     mcDeploy(getDeployUrl(), done);
-    done();
   })
 );
 
 gulp.task(
   "mc-deploy-release",
   gulp.series("mc-build", function deployRelease(done) {
-    mcDeploy(getDeployUrl(true), done);
-    printTagReminder();
-    done();
+    mcDeploy(getDeployUrl(true), function (err) {
+      if (err) {
+        done(err);
+        return;
+      }
+      printTagReminder();
+      done();
+    });
   })
 );
 
+// MC: upload the built zip to Artifactory. Calls `done` exactly once, with an
+// error if the upload failed, so a failed deploy actually fails the task
+// (non-zero exit code) instead of silently reporting success.
 function mcDeploy(deployUrl, done) {
   console.log("### Deploying " + getTargetName() + " to " + deployUrl);
+  let deployDone = false;
+  const finish = err => {
+    if (deployDone) {
+      return;
+    }
+    deployDone = true;
+    done(err);
+  };
   gulp
     .src(BUILD_DIR + getTargetName())
     .pipe(
@@ -3482,11 +3497,18 @@ function mcDeploy(deployUrl, done) {
         password: process.env.mc_artifactory_api_key,
       })
     )
-    .on("error", console.log)
-    .on("end", function () {
+    .on("error", function (err) {
+      console.log(err);
+      finish(err);
+    })
+    // `artifactoryUpload` is a through2 object-transform stream that never
+    // pushes data downstream, so nothing puts its readable side into flowing
+    // mode and "end" never fires. "finish" fires once the writable side has
+    // flushed every file, which is what signals the upload actually completed.
+    .on("finish", function () {
       console.log("Done uploading " + getTargetName() + " to " + deployUrl);
       console.log("### Please make sure to tag and push!");
-      done();
+      finish();
     });
 }
 

@@ -36,9 +36,14 @@ ask the user for the details.
 ## Rules
 
 - Work in the pdf.js repo (`mc-master` is the release branch).
-- You may commit and push **only** to the feature branch
-  `<JIRA>_merge-mozilla-v<tag>-into-mc-master` in this repository, and to the MC
-  site feature branch of phases 8 and 10 (after you ask).
+- You may commit and push **only** to the two feature branches of this update in
+  this repository (the merge branch `<JIRA>_merge-mozilla-v<tag>-into-mc-master`
+  and the fix branch `<JIRA>_merge-mozilla-v<tag>-post-merge-mc-fixes`, see phase 5), and to
+  the MC site feature branch of phases 8 and 10 (after you ask).
+- **Two branches, two PRs.** The merge branch holds only Mozilla's merge commit.
+  Every MC change after it (restoring or adjusting customizations, fixes,
+  registry, tests, docs) goes on the fix branch. Never add other commits to the
+  merge branch.
 - Ask the user before each of these actions, every time:
   push `master` or tags; upload to Artifactory; create a wiki page;
   install a build into the user's MC site; push or edit any WebDriver test files
@@ -46,11 +51,11 @@ ask the user for the details.
 - PR labels and title flags of the MC site repository are in the internal guide.
   Never add the label that merges a PR. The user does that.
 - `master` must stay an exact copy of Mozilla's `master`. Never commit MC work to it.
-- Use a merge commit for the upstream merge. Never squash it.
-- The tasks `gulp mc-deploy-snapshot` and `mc-deploy-release` are the preferred
-  way to deploy, but they are broken now. Until they work, the user uploads the
-  zip by hand (see the internal guide). If the README says that the tasks work
-  again, use them (ask the user first).
+- Use a merge commit for the merge branch PR. Never squash it. Squash the fix
+  branch PR into the merge branch.
+- Use `gulp mc-deploy-snapshot` and `mc-deploy-release` to deploy. Ask the user
+  before running either, every time — they upload to a shared Artifactory
+  repository.
 - Do not use `git reset --hard` on an MC site folder. Do not use git worktrees.
 - If a step fails in a way that the documents do not cover, stop and ask.
 - Put every question to the user in one numbered list at the end of your message.
@@ -62,6 +67,39 @@ ask the user for the details.
 2. Run `git status`. The tree must be clean. Ignore `.idea/`.
 3. Check the remotes: `origin` is MC's fork, `upstream` is
    `git@github.com:mozilla/pdf.js.git`. Add `upstream` if it is missing.
+   **Check the GitHub access.** This repository is in a different GitHub
+   organization from the other MC repositories. The user needs a second GitHub
+   account and an SSH host alias (README, "Access to this repository"). Run
+   `node .claude/skills/pdfjs-upstream-update/scripts/check-github-access.mjs`.
+   - If the result is `NOT READY`, stop. Explain the failed item in plain words
+     and guide the user step by step through the README section. You cannot read
+     or change `~/.ssh`, and you must not ask for or print a private key. Show the
+     user the exact SSH config block and the commands, and let the user make the
+     change (the user can run a command in this session with the `!` prefix).
+     Run the script again after each fix.
+   - Warnings do not stop the work. Say what they mean.
+   - **`gh` for this repository.** The managed account cannot create or merge pull
+     requests here. If `PDFJS_GH_CONFIG_DIR` is set and the script shows that the
+     separate `gh` profile is logged in, run every `gh` command for this
+     repository as `GH_CONFIG_DIR="$PDFJS_GH_CONFIG_DIR" gh ...` (create and merge
+     PRs, read PR status). Never use the default `gh` login for it. If the profile
+     is missing or not logged in, offer the setup (README, "Pull requests"): the
+     user runs the one-time login command in a normal terminal window (it asks
+     for the Enter key, so it does not work with the `!` prefix). `--hostname` is
+     `github.com`, not the SSH alias. **Stress these two points:** (1) the command
+     opens the user's default browser, which is probably signed in to the
+     enterprise (managed) account. The user must not authorize there. The user
+     opens `https://github.com/login/device` in a browser or profile that is
+     signed in to the second account, enters the code, and checks the account name
+     before approving. (2) After the login and after setting `PDFJS_GH_CONFIG_DIR`
+     (full path), the user must restart Claude Code, or this session does not see
+     the variable. If the user does not want it, give the
+     compare link, the title and the body to paste in a browser that is signed in
+     to the second account. Do not try other ways to open the PR.
+   - Never ask for or print a token, and never read the credential files of `gh`
+     or SSH.
+   - Re-run the script at the start of every run. A setup that worked before can
+     break (a removed key, a replaced SSH config).
 4. Run `git fetch upstream --tags`.
 5. Find the last merged Mozilla tag. Use the git history, not a typed value:
    `git tag --merged mc-master --list "v[0-9]*" --sort=-version:refname`, then
@@ -165,11 +203,21 @@ Read `webdriver-contract.md` first. The product requirements documents are optio
    For `package-lock.json`, take upstream's file, then run
    `npm install --package-lock-only` for MC's added packages. Do not hand-edit.
 4. Commit the merge with the message `<JIRA> Merge Mozilla v<tag> into mc-master`.
-   Make separate commits for follow-up fixes, so the history is easy to read.
-5. Ask the user, then push the branch and open the PR in the pdf.js repository
-   (`MasterControlIncPublic/pdf.js`, not Mozilla's repository) as a **draft**.
-   Title: `<JIRA> Merge Mozilla v<tag> into mc-master`. The PR will use a **merge
-   commit** when it merges. Open it early, so that the team can see the work.
+   This merge commit holds Mozilla's changes and only the conflict resolutions
+   that the merge needs. Add no other commit to this branch.
+5. Ask the user, then push the merge branch and open **PR A** in the pdf.js
+   repository (`MasterControlIncPublic/pdf.js`, not Mozilla's repository) as a
+   **draft**. Base: `mc-master`. Title: `<JIRA> Merge Mozilla v<tag> into mc-master`.
+   PR A merges with a **merge commit**. Open it early, so that the team can see
+   the work.
+6. Create the **fix branch** from the merge branch:
+   `git switch -c <JIRA>_merge-mozilla-v<tag>-post-merge-mc-fixes`. Check first that the name
+   is free (same rule as step 0). Ask the user, then push it and open **PR B** as a
+   **draft**. Base: the **merge branch** (not `mc-master`). Title:
+   `<JIRA> merge mozilla v<tag> post merge mc fixes` (the branch name with spaces). PR B merges with a **squash** into the
+   merge branch. Reviewers read PR B for the MC-specific changes. PR A mostly
+   shows Mozilla's own changes. From now on, all work in phases 6 to 9 goes on the
+   fix branch (many commits are fine).
 
 ## Phase 6 - Verify the code
 
@@ -194,13 +242,13 @@ Read `webdriver-contract.md` first. The product requirements documents are optio
    Firefox fails), `npx gulp generic`, and `npx gulp mc-build`.
 6. Run the verifier script again with no options. It also checks that the public
    MC documentation has no internal details (a CI job runs the same check). Push
-   fixes to the feature branch only (the PR updates). Never push to another
+   fixes to the fix branch only (PR B updates). Never push a fix to the merge
    branch.
 
 ## How the testing and release stages work
 
-1. **Local development.** The developer works on the feature branch and tests
-   local builds in their own site (phases 5 to 7).
+1. **Local development.** The developer works on the fix branch and tests local
+   builds in their own site (phases 5 to 7).
 2. **Snapshot testing.** When the developer is comfortable, a snapshot build goes
    to the artifact repository. A feature branch in the MC site repository pins
    the snapshot. The developer, the MC pipeline (provisional pull request runs)
@@ -208,8 +256,8 @@ Read `webdriver-contract.md` first. The product requirements documents are optio
    fills out the test plan. The developer goes through the plan first, so that
    the verifier finds no surprises.
 3. **Final integration.** After everyone has tested, reviewed and approved the
-   pdf.js PR, the retro happens (phase 9). Then the PR merges, the release build
-   is made and uploaded, the MC branch pins the release version, and the MC PR
+   pdf.js PRs, the retro happens (phase 9). Then the PRs merge (PR B first, then
+   PR A), the release build is made and uploaded, the MC branch pins the release version, and the MC PR
    is approved and merged (phase 10).
 
 ## Rules for the MC site repository
@@ -238,7 +286,11 @@ can be an installed site. It usually has local changes that are not yours.
    ("Building during development"). It must contain the `build` and `web`
    folders. Copy only those folders. Do not delete other site files. **Clear the
    browser cache** (or turn on "Disable cache" in the developer tools), or the
-   browser keeps the old viewer. Check the build line in the console:
+   browser keeps the old viewer. **If Claude drives the browser (step 5),
+   Claude's own cache-disable commands are not enough** (see `gotchas.md`,
+   "Claude's own cache-disable is not enough"): ask the user to turn on
+   "Disable cache" in the DevTools panel attached to that browser window.
+   Check the build line in the console:
    `(PDF.js: <version> [<commit>, Mozilla <tag>])`.
 4. **Console check.** Open the same document and compare all errors and warnings
    with the baseline.
@@ -264,21 +316,28 @@ can be an installed site. It usually has local changes that are not yours.
    "skipped by the user" and the reason in the test results.
 7. **Test plan.** The developer goes through the whole test plan once before any
    other person does. Ask the user if you should create the copy (phase 8, step 5).
-8. **Automated browser tests (smoke subset and locator tests).** List the tests (the internal guide
-   has the subset, plus tests that use the find helpers and the first-text-span
-   locator, plus tests that touch changed features). Offer: (a) run the
-   smoke subset locally; or (b) show the commands, and the user runs them.
-9. Fix problems with new commits on the feature branch. Record the results.
+8. **Automated browser tests (smoke subset locally; full test set on the pipeline
+   only).** The internal guide's `smoke` list (5 tests or fewer) is the only
+   thing to run on a developer machine — offer: (a) run it locally with
+   `webdriver-gizmo`; or (b) show the commands, and the user runs them. Do not
+   run the full test set (FRS additions, find-helper tests, tests touching
+   changed features — the internal guide explains how to find them) locally:
+   it is commonly 40-50+ tests and far too slow one browser session at a time.
+   That full set belongs in the pipeline (phase 8/10), not here. Run
+   `webdriver-gizmo` with no `--config` flag — see the gotcha on this in
+   `gotchas.md` ("Build and CI") before guessing at or hunting for a config file.
+9. Fix problems with new commits on the fix branch. Record the results.
 
 ## Phase 8 - Snapshot build and team testing
 
 1. Ask the user if the developer is ready for team testing.
-2. On the feature branch, with a clean tree, run `npx gulp mc-build`. A branch
+2. On the fix branch, with a clean tree, run `npx gulp mc-build`. A branch
    other than `mc-master` gets a `-SNAPSHOT` zip: `mcPDFjs-<version>-SNAPSHOT.zip`.
-3. **The user uploads the zip** to the artifact repository (the internal guide
-   says how and where). Do not continue until the user confirms that the zip
-   with this exact version is uploaded. A pin to a missing artifact breaks the
-   site build.
+3. **Upload the zip: ask the user first, every time.** Run `npx gulp
+   mc-deploy-snapshot` (it runs `mc-build` first). Do not continue until the
+   upload has actually succeeded — the task fails with a real error if the
+   upload failed, so do not treat a non-zero exit as something to retry blindly;
+   read the error. A pin to a missing artifact breaks the site build.
 4. **MC feature branch (ask first for each step).** Follow "Rules for the MC site
    repository" above and section "MC site branch and PR" of the internal guide:
    the branch name, the files and lines to change (the pin and the license
@@ -294,7 +353,7 @@ can be an installed site. It usually has local changes that are not yours.
    teammate who did not write the change is the **independent verifier**. The
    verifier fills out the test plan. The developer finishes the plan first
    (phase 7, step 7). Do not assign people; the user does.
-7. **Fixes during testing.** A fix is a new commit on the pdf.js feature branch.
+7. **Fixes during testing.** A fix is a new commit on the fix branch.
    It needs a new snapshot (new version number): build, upload, change the pin,
    and ask the testers to repeat the affected cases.
 8. Record the results. If a test fails, decide: viewer defect, page object
@@ -313,18 +372,23 @@ approval and merges. No commit may follow the merge unless something went wrong.
 4. Update the test plan template page if the user agrees.
 5. Update the README section "Maintaining our fork" if the process changed.
 6. Ask the user: "Is there anything else we learned?" Add it.
-7. Commit and push the feature branch. Tell the reviewers.
+7. Commit and push the fix branch. Tell the reviewers.
 
 ## Phase 10 - Final integration (ask first for each step)
 
-1. Check with the user: the pdf.js PR has its approvals, all test results are
-   recorded, and nobody still tests the snapshot.
-2. **Merge the pdf.js PR with a merge commit (never a squash).** The user can do
-   this in GitHub, or ask you to do it. Pull `mc-master` after the merge.
+1. Check with the user: PR A and PR B both have their approvals, all test results
+   are recorded, and nobody still tests the snapshot.
+2. **Merge PR B first: squash it into the merge branch.** Then **merge PR A into
+   `mc-master` with a merge commit (never a squash).** The result in `mc-master`
+   is Mozilla's merge commit plus one squashed commit with all MC changes. The
+   user can do this in GitHub, or ask you to do it. No commit may follow, unless
+   something went wrong. Pull `mc-master` after the merge.
 3. On `mc-master`, with a clean tree, run `npx gulp mc-build`. The zip is now a
    release build: `mcPDFjs-<version>.zip`.
-4. **The user uploads the release zip** (same manual method, release location in
-   the internal guide). Do not continue until the user confirms.
+4. **Upload the release zip: ask the user first, every time.** Run `npx gulp
+   mc-deploy-release` (it runs `mc-build` first and deploys to the release
+   repository — be careful, this is `mc-master` only). Do not continue until
+   the upload has actually succeeded.
 5. Tag the build: run `npx gulp mc-tag` on `mc-master`. The tag is
    `v<version>-mc` and its message holds the Mozilla base. Ask the user before
    `npx gulp mc-tag --push` (or show the push command).
