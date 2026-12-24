@@ -380,6 +380,18 @@ function setMCOptions() {
   MCOptions.set("canPrint", canPrint === "true");
 }
 
+// MC: block the browser's right-click context menu over the viewer
+// (MC-RST-06). This used to be an inline `oncontextmenu="return false;"`
+// attribute on <body> in viewer.html, but the generic build's
+// Content-Security-Policy `script-src` has no `unsafe-inline`, so the
+// browser silently blocks that inline handler. A listener attached from this
+// external script is not an inline script, so CSP already allows it.
+function blockMCContextMenu() {
+  document.addEventListener("contextmenu", function (event) {
+    event.preventDefault();
+  });
+}
+
 function webViewerLoad() {
   const config = getViewerConfiguration();
 
@@ -407,6 +419,7 @@ function webViewerLoad() {
     }
   }
   setMCOptions();
+  blockMCContextMenu();
 
   PDFViewerApplication.run(config);
 }

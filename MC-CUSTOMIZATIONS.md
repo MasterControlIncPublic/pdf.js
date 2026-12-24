@@ -219,28 +219,26 @@ Test case IDs (TC-xx) come from the internal test plan for the PDF viewer.
 - Test: Manual check of the Tools menu.
 
 ### MC-RST-06 Context menu off, `disablePrint` class
-- Files: `web/viewer.html`
-- Sentinel: web/viewer.html :: oncontextmenu="return false;"
+- Files: `web/viewer.html`, `web/viewer.js`
+- Sentinel: web/viewer.js :: function blockMCContextMenu
 - Sentinel: web/viewer.html :: id="mainContainer" class="disablePrint"
-- **Known issue (confirmed inside MC, QX-37066): the context menu is not
-  blocked.** MC added `oncontextmenu="return false;"` in 2018 (commit
-  `74ecdbf19`) specifically to disable the browser's right-click menu. Mozilla
-  later added a Content-Security-Policy meta tag to `viewer.html` (bug
-  1960363, commit `94de952b6`); the generic build's policy is `script-src
-  'self' 'wasm-unsafe-eval'`, with no `'unsafe-inline'`, so the browser blocks
-  the inline `oncontextmenu` attribute as an inline script and the console
-  shows "Executing inline event handler violates ... Content Security Policy".
-  This predates the current merge — `94de952b6` is already contained in
-  `v6.3.289` and in `v6.3.415-mc` (the version in production before this
-  update) — so it is a pre-existing production defect, not a regression from
-  this merge. The `disablePrint` class is not affected (it is CSS, not an
-  inline handler). The fix: add a `contextmenu` listener in `web/viewer.js`
-  (a handler attached from an external script is not an inline script, so
-  `'self'` already permits it) and remove the dead `oncontextmenu` attributes.
-  Deferred as of QX-37066 — raise it as a separate follow-up. The sentinel
-  proves only that the attribute text is present, not that it works.
-- Test: Right-click the viewer. No menu must appear (fails now). Browser print
-  must not show the viewer.
+- Detail: MC added an inline `oncontextmenu="return false;"` attribute on
+  `<body>` in 2018 (commit `74ecdbf19`) to disable the browser's right-click
+  menu. Mozilla later added a Content-Security-Policy meta tag to
+  `viewer.html` (bug 1960363, commit `94de952b6`); the generic build's policy
+  is `script-src 'self' 'wasm-unsafe-eval'`, with no `'unsafe-inline'`, so the
+  browser silently blocked the inline attribute (console: "Executing inline
+  event handler violates ... Content Security Policy"). That CSP tag predates
+  this merge — it is already in `v6.3.289` and `v6.3.415-mc` (the version in
+  production before this update) — so the context menu had been unblocked in
+  production, not just in this merge. Fixed in QX-37066: removed the inline
+  `oncontextmenu` attribute and added a `contextmenu` listener in
+  `web/viewer.js` (`blockMCContextMenu`, called from `webViewerLoad`) instead
+  — a listener attached from an external script is not an inline script, so
+  CSP's `script-src 'self'` already permits it. The `disablePrint` class is
+  unaffected either way (it is CSS, not an inline handler).
+- Test: Right-click the viewer. No menu must appear. Browser print must not
+  show the viewer.
 
 ### MC-RST-07 Text-field widgets do not use their own canvas
 - Files: `src/core/annotation.js`
