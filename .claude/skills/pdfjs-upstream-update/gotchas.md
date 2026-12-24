@@ -42,10 +42,6 @@ Simplified Technical English (short sentences, active voice). The retro phase of
   workflow files. Check each new upload step for `fail_ci_if_error`.
 - **Lint after every merge.** Mozilla changes the lint rules often. Run
   `npx gulp lint` before you push.
-- **Snapshot and release deploy tasks are broken.** The preferred tasks are
-  `gulp mc-deploy-snapshot` and `mc-deploy-release`. Until we fix them, build
-  with `gulp mc-build` and upload the zip by hand (see the internal guide). When
-  the tasks work again, update the README, the internal guide and this item.
 - **Test-PDF downloads.** `npx gulp unittest` and the reference tests download
   PDFs. A bad network leaves empty files. Delete the empty file and its `.error`
   marker, and run again.

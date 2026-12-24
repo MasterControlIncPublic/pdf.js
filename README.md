@@ -168,19 +168,13 @@ gulp unittest --headless     # Headless mode (faster)
 ### Deploying an artifact to Artifactory
 Make sure that you have no uncommitted changes. The build puts them in the zip file. Set these environment variables (the names that `gulpfile.mjs` reads): `mc_artifactory_url` (the Artifactory context URL, `https://<host>/artifactory`, the same value as for the other MC repositories), `mc_artifactory_user` and `mc_artifactory_api_key`. The password can be your Artifactory API key. The deploy tasks call `mc-build` first.
 
-> **Known issue (QX-18361):** The deploy tasks `mc-deploy-snapshot` and `mc-deploy-release` are the preferred method, but they do not work now. Use the workaround below until we fix them. When the tasks work again, remove the workaround.
-
-**Workaround: upload the zip file manually.**
-1. Run `$ gulp mc-build`.
-2. Copy the `.zip` file from the `build` folder into the `generic-artifactory-zip-uploader` (see the internal guide for where to find it). Follow the README of that repository.
-
 #### Deploying a snapshot
-Preferred: `$ gulp mc-deploy-snapshot`. Until the task works, use the workaround above.
+`$ gulp mc-deploy-snapshot`
 
 #### Deploying a release
 **Build releases only from `mc-master`.** A release goes directly to our `libs-release-local` repository. **Be careful.**
 
-Preferred: `$ gulp mc-deploy-release`. Before you run it, make sure that the version in `pdfjs.config` is correct. Until the task works, use the workaround above.
+`$ gulp mc-deploy-release`. Before you run it, make sure that the version in `pdfjs.config` is correct.
 
 Tag the commit that you deployed. Run this task on `mc-master` after `mc-build` and after you upload the zip file:
 
@@ -194,8 +188,6 @@ The Mozilla release that the build is based on is not in the tag name. It is in 
 - The tag message. Show it with `git tag -n9 v6.3.415-mc`.
 - `PDFjs/version.json` in the artifact (the `mozillaBase` field), and the browser console line when a document opens, for example `(PDF.js: 6.3.415 [ca483c74c, Mozilla v6.3.289])`.
 - The Jira story (a comment with the artifact version, the tag, and the Mozilla base) and the title of the merge PR.
-
-TODO: When `mc-deploy-release` works again, run `mc-tag` at the end of that task.
 
 # ORIGINAL README BELOW
 # PDF.js [![CI](https://github.com/mozilla/pdf.js/actions/workflows/ci.yml/badge.svg?query=branch%3Amaster)](https://github.com/mozilla/pdf.js/actions/workflows/ci.yml?query=branch%3Amaster) [![codecov](https://codecov.io/gh/mozilla/pdf.js/branch/master/graph/badge.svg)](https://codecov.io/gh/mozilla/pdf.js) [![Reference images](https://img.shields.io/endpoint?url=https%3A%2F%2Fmozilla.github.io%2Fpdf.js.refs%2Fmakeref-badge.json)](https://github.com/mozilla/pdf.js.refs/commits/main) [![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/mozilla/pdf.js?utm_source=badge)

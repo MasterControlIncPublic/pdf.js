@@ -53,10 +53,9 @@ ask the user for the details.
 - `master` must stay an exact copy of Mozilla's `master`. Never commit MC work to it.
 - Use a merge commit for the merge branch PR. Never squash it. Squash the fix
   branch PR into the merge branch.
-- The tasks `gulp mc-deploy-snapshot` and `mc-deploy-release` are the preferred
-  way to deploy, but they are broken now. Until they work, the user uploads the
-  zip by hand (see the internal guide). If the README says that the tasks work
-  again, use them (ask the user first).
+- Use `gulp mc-deploy-snapshot` and `mc-deploy-release` to deploy. Ask the user
+  before running either, every time — they upload to a shared Artifactory
+  repository.
 - Do not use `git reset --hard` on an MC site folder. Do not use git worktrees.
 - If a step fails in a way that the documents do not cover, stop and ask.
 - Put every question to the user in one numbered list at the end of your message.
@@ -334,10 +333,11 @@ can be an installed site. It usually has local changes that are not yours.
 1. Ask the user if the developer is ready for team testing.
 2. On the fix branch, with a clean tree, run `npx gulp mc-build`. A branch
    other than `mc-master` gets a `-SNAPSHOT` zip: `mcPDFjs-<version>-SNAPSHOT.zip`.
-3. **The user uploads the zip** to the artifact repository (the internal guide
-   says how and where). Do not continue until the user confirms that the zip
-   with this exact version is uploaded. A pin to a missing artifact breaks the
-   site build.
+3. **Upload the zip: ask the user first, every time.** Run `npx gulp
+   mc-deploy-snapshot` (it runs `mc-build` first). Do not continue until the
+   upload has actually succeeded — the task fails with a real error if the
+   upload failed, so do not treat a non-zero exit as something to retry blindly;
+   read the error. A pin to a missing artifact breaks the site build.
 4. **MC feature branch (ask first for each step).** Follow "Rules for the MC site
    repository" above and section "MC site branch and PR" of the internal guide:
    the branch name, the files and lines to change (the pin and the license
@@ -385,8 +385,10 @@ approval and merges. No commit may follow the merge unless something went wrong.
    something went wrong. Pull `mc-master` after the merge.
 3. On `mc-master`, with a clean tree, run `npx gulp mc-build`. The zip is now a
    release build: `mcPDFjs-<version>.zip`.
-4. **The user uploads the release zip** (same manual method, release location in
-   the internal guide). Do not continue until the user confirms.
+4. **Upload the release zip: ask the user first, every time.** Run `npx gulp
+   mc-deploy-release` (it runs `mc-build` first and deploys to the release
+   repository — be careful, this is `mc-master` only). Do not continue until
+   the upload has actually succeeded.
 5. Tag the build: run `npx gulp mc-tag` on `mc-master`. The tag is
    `v<version>-mc` and its message holds the Mozilla base. Ask the user before
    `npx gulp mc-tag --push` (or show the push command).
